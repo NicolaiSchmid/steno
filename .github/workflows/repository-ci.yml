@@ -4,8 +4,15 @@ name: Repository CI
 # workflow lint and shell syntax. Language-specific CI lives in swift-ci.yml
 # and mobile-ci.yml, each gated on its own paths.
 
+# Gated on what the two jobs read: the workflows (and actionlint's config)
+# and the shell scripts. A pull request that touches neither, such as a
+# docs-only one, runs nothing here.
 on:
   pull_request:
+    paths:
+      - '.github/**'
+      - '**/*.sh'
+      - '.githooks/**'
   merge_group:
 
 concurrency:
