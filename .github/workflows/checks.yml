@@ -1,0 +1,317 @@
+name: Checks
+
+# The repository's small checks, folded into one standard-2 job: each was
+# its own job of well under a minute, and Ubicloud bills every job rounded
+# up to a whole minute plus its setup. The checks, under the names their
+# own jobs had:
+#
+#   GitHub Actions workflows            actionlint over .github/workflows
+#   Shell scripts                       `bash -n` over every tracked script
+#   cargo deny (advisories)             warns only, as before
+#   cargo deny (bans licenses sources)
+#   AUR package                         packaging/check-aur.sh in Arch
+#   Check and build                     the landing page (apps/site)
+#
+# The workflow starts only when a change touches what one of the checks
+# reads (the `paths` below). Within it, each check runs only when the
+# change touches what that check reads (the `Changes` step diffs the change
+# against its base with the pathspecs below, which mirror the path filters
+# the separate workflows had); a check that does not apply reports
+# `skipped`. Every check step continues on
+# error, and the last steps publish one check run per check through the
+# Checks API (conclusion, the log's tail, a link to this job) and then fail
+# the job when a blocking check failed.
+#
+# Weekly runs stay in their own workflows: rust-deny.yml (advisories fail
+# there) and aur-ci.yml (a package Arch renamed or split).
+
+# The union of the checks' paths below, so a change that touches none of
+# them (most app and docs changes) starts no job at all; keep it in step
+# with `specs` in the Changes step.
+on:
+  pull_request:
+    paths:
+      # workflows
+      - '.github/**'
+      # shell
+      - '**/*.sh'
+      - '.githooks/**'
+      # cargo deny
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      # AUR package (and .github/workflows/aur-ci.yml, under .github/**)
+      - 'packaging/**'
+      - 'apps/desktop/release-signing-key.asc'
+      - 'LICENSE'
+      - 'crates/steno-audio/vendor/speexdsp/COPYING'
+      - 'crates/steno-audio/src/codec/salvage/tables.rs'
+      - 'crates/steno-handover/src/configuration.rs'
+      # site
+      - 'apps/site/**'
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+  merge_group:
+  push:
+    branches: ['main']
+    paths:
+      # workflows
+      - '.github/**'
+      # shell
+      - '**/*.sh'
+      - '.githooks/**'
+      # cargo deny
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      # AUR package (and .github/workflows/aur-ci.yml, under .github/**)
+      - 'packaging/**'
+      - 'apps/desktop/release-signing-key.asc'
+      - 'LICENSE'
+      - 'crates/steno-audio/vendor/speexdsp/COPYING'
+      - 'crates/steno-audio/src/codec/salvage/tables.rs'
+      - 'crates/steno-handover/src/configuration.rs'
+      # site
+      - 'apps/site/**'
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write # one check run per check
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubicloud-standard-2
+    # The checks' p95s add up to about 4 min (actionlint 0.4, shell 0.1,
+    # cargo deny 2 × 0.9, AUR 1.1, site 0.5), plus their tools.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A pull request checks out its merge commit; its first parent
+          # is the base the diff below runs against.
+          fetch-depth: 2
+
+      - name: Changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          self='.github/workflows/checks.yml'
+          declare -A specs=(
+            [workflows]=".github/**"
+            [shell]="**/*.sh .githooks/**"
+            [deny]="Cargo.lock **/Cargo.toml deny.toml"
+            [aur]="packaging/** apps/desktop/release-signing-key.asc LICENSE crates/steno-audio/vendor/speexdsp/COPYING crates/steno-audio/src/codec/salvage/tables.rs crates/steno-handover/src/configuration.rs .github/workflows/aur-ci.yml"
+            [site]="apps/site/** package.json pnpm-workspace.yaml pnpm-lock.yaml"
+          )
+          base=''
+          case "$EVENT" in
+            pull_request) base="$(git rev-parse HEAD^1)" ;;
+            merge_group) base="$MERGE_GROUP_BASE" ;;
+            push) base="$BEFORE" ;;
+          esac
+          # No base (a manual run, a new branch) or one that cannot be
+          # fetched: every check runs.
+          if [[ "$base" =~ ^0*$ ]] || ! { git cat-file -e "$base^{commit}" 2>/dev/null \
+              || git fetch --quiet --depth=1 origin "$base"; }; then
+            echo "::notice::no base to diff against; every check runs"
+            base=''
+          fi
+          set -f # the pathspecs below are git's globs, not the shell's
+          for check in "${!specs[@]}"; do
+            relevant=true
+            if [ -n "$base" ]; then
+              pathspecs=()
+              for spec in ${specs[$check]} "$self"; do pathspecs+=(":(glob)$spec"); done
+              git diff --quiet "$base" HEAD -- "${pathspecs[@]}" && relevant=false
+            fi
+            echo "$check=$relevant" | tee -a "$GITHUB_OUTPUT"
+          done
+          mkdir -p "$RUNNER_TEMP/logs"
+
+      # ── GitHub Actions workflows ──────────────────────────────────────
+      - uses: actions/setup-go@v6
+        if: steps.changes.outputs.workflows == 'true'
+        continue-on-error: true
+        with:
+          go-version: '1.25'
+          cache: false
+      - name: GitHub Actions workflows
+        id: workflows
+        if: steps.changes.outputs.workflows == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 2>&1 \
+            | tee "$RUNNER_TEMP/logs/workflows.log"
+
+      # ── Shell scripts ─────────────────────────────────────────────────
+      - name: Shell scripts
+        id: shell
+        if: steps.changes.outputs.shell == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          (
+            set -euo pipefail
+            git ls-files -z '*.sh' '.githooks/*' | while IFS= read -r -d '' f; do
+              if head -c 64 "$f" | grep -q 'bash'; then
+                bash -n "$f"
+                echo "ok  $f"
+              fi
+            done
+          ) 2>&1 | tee "$RUNNER_TEMP/logs/shell.log"
+
+      # ── cargo deny ────────────────────────────────────────────────────
+      # The runner's stable toolchain for `cargo metadata`: the pinned one
+      # in rust-toolchain.toml would be downloaded just to read the graph.
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.deny == 'true'
+        continue-on-error: true
+      - uses: taiki-e/install-action@v2
+        if: steps.changes.outputs.deny == 'true'
+        continue-on-error: true
+        with:
+          tool: cargo-deny
+      - name: cargo deny (advisories)
+        id: deny_advisories
+        if: steps.changes.outputs.deny == 'true'
+        continue-on-error: true
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -o pipefail
+          cargo deny --color never check advisories 2>&1 | tee "$RUNNER_TEMP/logs/deny_advisories.log"
+      - name: cargo deny (bans licenses sources)
+        id: deny_rest
+        if: steps.changes.outputs.deny == 'true'
+        continue-on-error: true
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -o pipefail
+          cargo deny --color never check bans licenses sources 2>&1 | tee "$RUNNER_TEMP/logs/deny_rest.log"
+
+      # ── Check and build (apps/site) ───────────────────────────────────
+      # Cloudflare Workers Builds and Vercel run the same install and
+      # build, so a green check means the deploy will build too.
+      - uses: pnpm/action-setup@v4
+        if: steps.changes.outputs.site == 'true'
+        continue-on-error: true
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.site == 'true'
+        continue-on-error: true
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check and build
+        id: site
+        if: steps.changes.outputs.site == 'true'
+        continue-on-error: true
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          set -o pipefail
+          (
+            set -euo pipefail
+            pnpm install --frozen-lockfile --filter @steno/site...
+            pnpm check:site
+            pnpm build:site
+          ) 2>&1 | tee "$RUNNER_TEMP/logs/site.log"
+
+      # ── AUR package ───────────────────────────────────────────────────
+      # In a throwaway Arch container, as root, as aur-ci.yml's job ran it.
+      # Unpinned on purpose: the package targets current Arch.
+      - name: AUR package
+        id: aur
+        if: steps.changes.outputs.aur == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" -w /w archlinux:base-devel \
+            bash packaging/check-aur.sh 2>&1 | tee "$RUNNER_TEMP/logs/aur.log"
+
+      # ── Report ────────────────────────────────────────────────────────
+      # One check run per check, on the pull request's head commit (the
+      # merge commit this job checked out is not what the PR shows). A
+      # failed advisories check is `neutral`: it warns, as before.
+      - name: Publish check runs
+        if: always()
+        continue-on-error: true # a fork's read-only token cannot create them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKFLOWS: ${{ steps.workflows.outcome }}
+          SHELL_SCRIPTS: ${{ steps.shell.outcome }}
+          DENY_ADVISORIES: ${{ steps.deny_advisories.outcome }}
+          DENY_REST: ${{ steps.deny_rest.outcome }}
+          SITE: ${{ steps.site.outcome }}
+          AUR: ${{ steps.aur.outcome }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          job_id="$(gh api "$api/actions/runs/$GITHUB_RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
+            --jq "[.jobs[] | select(.runner_name == \"$RUNNER_NAME\")][0].id // empty")"
+          details="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID${job_id:+/job/$job_id}"
+          publish() { # name, step outcome, log id, warn-only
+            local name="$1" outcome="$2" log="$RUNNER_TEMP/logs/$3.log" warn="$4" conclusion summary
+            case "$outcome" in
+              success) conclusion=success ;;
+              failure) if [ "$warn" = true ]; then conclusion=neutral; else conclusion=failure; fi ;;
+              *) conclusion=skipped ;;
+            esac
+            if [ "$conclusion" = skipped ]; then
+              summary="Skipped: the change touches nothing this check reads."
+            else
+              # shellcheck disable=SC2016 # the backticks are Markdown
+              summary="$(printf 'Last lines of the log ([full log](%s)):\n\n```\n%s\n```\n' \
+                "$details" "$(tail -n 40 "$log" 2>/dev/null | cut -c1-300)")"
+            fi
+            jq -n --arg name "$name" --arg sha "$HEAD_SHA" --arg url "$details" \
+              --arg conclusion "$conclusion" --arg summary "${summary:0:60000}" \
+              '{name: $name, head_sha: $sha, details_url: $url, status: "completed",
+                conclusion: $conclusion, output: {title: $conclusion, summary: $summary}}' \
+              | gh api --method POST "$api/check-runs" --input - --jq '"\(.name): \(.conclusion)"'
+          }
+          publish 'GitHub Actions workflows' "$WORKFLOWS" workflows false
+          publish 'Shell scripts' "$SHELL_SCRIPTS" shell false
+          publish 'cargo deny (advisories)' "$DENY_ADVISORIES" deny_advisories true
+          publish 'cargo deny (bans licenses sources)' "$DENY_REST" deny_rest false
+          publish 'Check and build' "$SITE" site false
+          publish 'AUR package' "$AUR" aur false
+
+      - name: Fail on a blocking check
+        if: always()
+        env:
+          OUTCOMES: >-
+            workflows=${{ steps.workflows.outcome }}
+            shell=${{ steps.shell.outcome }}
+            deny_rest=${{ steps.deny_rest.outcome }}
+            site=${{ steps.site.outcome }}
+            aur=${{ steps.aur.outcome }}
+        run: |
+          failed=()
+          for pair in $OUTCOMES; do
+            [ "${pair#*=}" = failure ] && failed+=("${pair%%=*}")
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::failed: ${failed[*]}"
+            exit 1
+          fi
+          echo "every blocking check passed or was skipped"
