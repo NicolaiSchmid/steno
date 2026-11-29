@@ -7,6 +7,7 @@
 /opengraph-image
   Content-Type: image/png
 
-# Self-hosted Geist; the file names never change.
-/fonts/*
+# Next's build output (scripts, CSS, the Geist fonts): content-hashed names
+# that never change.
+/_next/static/*
   Cache-Control: public, max-age=31536000, immutable

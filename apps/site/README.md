@@ -40,7 +40,8 @@ serves `out/` directly.
   `404.html` and status 404.
 - Response headers live in `public/_headers`, which the build copies to
   `out/_headers`: `Content-Type: image/png` for the extensionless
-  `/opengraph-image`, and a one-year immutable cache for `/fonts/*`.
+  `/opengraph-image`, and a one-year immutable cache for the content-hashed
+  `/_next/static/*`.
 - `routes` binds `steno.nicolaischmid.com/*` in the `nicolaischmid.com` zone.
   It takes effect once the `steno` record in NicolaiSchmid/dns is a proxied
   `AAAA 100::`; before that the Worker answers on its `workers.dev` URL, and
