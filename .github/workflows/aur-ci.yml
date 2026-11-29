@@ -6,26 +6,9 @@
 # package that Arch renames or splits fails here before it fails for users.
 name: AUR CI
 
+# Pull requests and pushes run the same check as a step of checks.yml
+# (`AUR package`, on the same paths); this workflow keeps the weekly run.
 on:
-  pull_request:
-    paths:
-      - 'packaging/**'
-      - 'apps/desktop/release-signing-key.asc'
-      - 'LICENSE'
-      - 'crates/steno-audio/vendor/speexdsp/COPYING'
-      - 'crates/steno-audio/src/codec/salvage/tables.rs'
-      - 'crates/steno-handover/src/configuration.rs'
-      - '.github/workflows/aur-ci.yml'
-  push:
-    branches: ['main']
-    paths:
-      - 'packaging/**'
-      - 'apps/desktop/release-signing-key.asc'
-      - 'LICENSE'
-      - 'crates/steno-audio/vendor/speexdsp/COPYING'
-      - 'crates/steno-audio/src/codec/salvage/tables.rs'
-      - 'crates/steno-handover/src/configuration.rs'
-      - '.github/workflows/aur-ci.yml'
   schedule:
     - cron: '17 6 * * 1'
 

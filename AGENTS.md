@@ -104,7 +104,7 @@ missing local setup, run it. Do not ask first.
   runtime, no API routes.
 - Installed from the repository root (`pnpm install`), run with
   `pnpm dev:site`; `pnpm check:site` and `pnpm build:site` must pass before a
-  PR (`.github/workflows/site-ci.yml`). Cloudflare Workers Builds
+  PR (the `Check and build` step of `.github/workflows/checks.yml`). Cloudflare Workers Builds
   deploys it from `apps/site/wrangler.jsonc` (static assets, headers in
   `public/_headers`); Vercel still builds from the root `vercel.json` until
   the DNS cutover. Keep both in step with the workspace. `mobile/` and `apps/macos/web/` stay
