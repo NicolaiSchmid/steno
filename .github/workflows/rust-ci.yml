@@ -138,16 +138,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # `timeout`: Nov 2026 p95 of successful runs, raised to
+          # max(p95 × 1.5, p95 + 5) and rounded up; linux gets headroom for
+          # a cold rust-cache (a Cargo.lock change) on four cores.
           - name: linux
             os: ubicloud-standard-4
+            timeout: 30 # p95 16 min
           - name: windows
             os: windows-latest
+            timeout: 30 # p95 19 min
           # `MACOS_RUNS_ON` is a JSON label list for the Forge runners, the
           # same variable Swift CI reads; the hosted image when it is unset.
           - name: macos
             os: ${{ fromJSON(vars.MACOS_RUNS_ON || '"macos-15"') }}
+            timeout: 40 # p95 24 min on Forge, 18 hosted
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
 
@@ -475,7 +481,9 @@ jobs:
   msrv:
     name: msrv
     runs-on: ubicloud-standard-4
-    timeout-minutes: 20
+    # p95 2 min with the cache; 15 leaves room for a cold check after a
+    # rust-version bump.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       # The shell's GTK and WebKitGTK crates run pkg-config in their build

@@ -31,7 +31,7 @@ jobs:
   site:
     name: Check and build
     runs-on: ubicloud-standard-4
-    timeout-minutes: 15
+    timeout-minutes: 10 # p95 under 1 min
     steps:
       - uses: actions/checkout@v4
 

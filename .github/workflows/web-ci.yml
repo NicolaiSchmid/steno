@@ -34,7 +34,8 @@ jobs:
     # Playwright screens (fullyParallel, one worker per two cores), so four
     # cores rather than two.
     runs-on: ubicloud-standard-4
-    timeout-minutes: 20
+    # p95 2 to 4 min, plus a Playwright browser download on a cache miss.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
