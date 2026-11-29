@@ -54,7 +54,7 @@ Workers Builds settings (dashboard, Worker `steno` → Settings → Build):
 | Root directory | `apps/site` |
 | Build command | `pnpm --dir ../.. install --frozen-lockfile --filter @steno/site... && pnpm build` |
 | Deploy command | `npx wrangler deploy` |
-| Non-production branch deploy command | `npx wrangler versions upload` |
+| Non-production branch deploy command | `npx wrangler preview` (needs the `previews` block in `wrangler.jsonc`) |
 | Build watch paths, include | `apps/site/*`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` |
 | Build watch paths, exclude | none |
 | Build variables | `SKIP_DEPENDENCY_INSTALL=1`, `NODE_VERSION=24`, `NEXT_TELEMETRY_DISABLED=1` |

@@ -21,6 +21,9 @@
 	],
 	"workers_dev": true,
 	"preview_urls": true,
+	// Branch builds run `wrangler preview`, which needs this block; empty
+	// means the top-level settings apply.
+	"previews": {},
 	"observability": {
 		"enabled": true
 	}
