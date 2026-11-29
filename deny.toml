@@ -1,6 +1,7 @@
 # cargo-deny over the Cargo workspace: which licences the shipped binaries
-# may carry, which advisories block, where crates may come from. Rust CI
-# runs it on every Rust change (advisories warn only there); the desktop
+# may carry, which advisories block, where crates may come from. Rust deny
+# (rust-deny.yml) runs it when a manifest or the lockfile changes and weekly
+# (advisories warn only on pull requests and pushes); the desktop
 # release workflow fails on any finding before it builds a bundle.
 
 [graph]

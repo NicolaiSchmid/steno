@@ -1,0 +1,51 @@
+name: Rust deny
+
+# `cargo deny` over deny.toml: bans, licences and sources, and advisories.
+# Split out of rust-ci.yml because the first three read only the manifests
+# and the lockfile, yet ran on every Rust change (two Ubicloud jobs per
+# run). Advisories change with the RustSec database rather than with the
+# code, so a weekly run catches one published between dependency changes;
+# it fails there, while on pull requests and pushes it only warns, so one
+# published overnight does not block an unrelated change.
+# desktop-release.yml still blocks on all four before any bundle builds.
+
+on:
+  pull_request:
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - '.github/workflows/rust-deny.yml'
+  push:
+    branches: ['main']
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - '.github/workflows/rust-deny.yml'
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: rust-deny-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo deny (${{ matrix.checks }})
+    runs-on: ubicloud-standard-2
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        checks: [advisories, bans licenses sources]
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check ${{ matrix.checks }}
