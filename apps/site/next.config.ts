@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 /**
  * The landing page is a static site: every route is rendered at build time
- * into `out/`, so it can be served from any static host (Vercel, Cloudflare
- * Pages, a plain web server) at steno.nicolaischmid.com.
+ * into `out/`, so it can be served from any static host. Production is Cloudflare
+ * Workers static assets at steno.nicolaischmid.com.
  *
  * `NEXT_DEV_ALLOWED_ORIGINS` lists the hosts a developer opens the dev server
  * from besides localhost (a tailnet or LAN name); without them Next blocks its

@@ -1,6 +1,4 @@
 # Cloudflare Workers static assets: response headers for the files in out/.
-# Mirrors the `headers` in the root vercel.json; keep the two in step until
-# Vercel is retired.
 
 # The Open Graph image is exported without an extension, so nothing else
 # tells the host it is a PNG.

@@ -106,8 +106,7 @@ missing local setup, run it. Do not ask first.
   `pnpm dev:site`; `pnpm check:site` and `pnpm build:site` must pass before a
   PR (`.github/workflows/site-ci.yml`). Cloudflare Workers Builds
   deploys it from `apps/site/wrangler.jsonc` (static assets, headers in
-  `public/_headers`); Vercel still builds from the root `vercel.json` until
-  the DNS cutover. Keep both in step with the workspace. `mobile/` and `apps/macos/web/` stay
+  `public/_headers`) and serves it at steno.nicolaischmid.com. `mobile/` and `apps/macos/web/` stay
   outside the root workspace; `pnpm-workspace.yaml` says why.
 - Design and structure follow t3.codes (pingdotgg/t3code `apps/marketing`):
   dark only, Geist and Geist Mono, hero → feature blocks → closing CTA.

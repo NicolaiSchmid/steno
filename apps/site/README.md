@@ -32,8 +32,8 @@ deployed by Workers Builds (Cloudflare's GitHub integration) from
 `wrangler.jsonc` in this directory. There is no Worker script: Cloudflare
 serves `out/` directly.
 
-- `html_handling: "drop-trailing-slash"` gives the URLs Vercel's
-  `cleanUrls` + `trailingSlash: false` gave: `/recording-law` serves
+- `html_handling: "drop-trailing-slash"` gives clean URLs without a
+  trailing slash: `/recording-law` serves
   `recording-law.html`; `/recording-law.html` and `/recording-law/` redirect
   to `/recording-law`.
 - `not_found_handling: "404-page"` answers unknown paths with the exported
@@ -42,10 +42,10 @@ serves `out/` directly.
   `out/_headers`: `Content-Type: image/png` for the extensionless
   `/opengraph-image`, and a one-year immutable cache for the content-hashed
   `/_next/static/*`.
-- `routes` binds `steno.nicolaischmid.com/*` in the `nicolaischmid.com` zone.
-  It takes effect once the `steno` record in NicolaiSchmid/dns is a proxied
-  `AAAA 100::`; before that the Worker answers on its `workers.dev` URL, and
-  every non-production branch build gets a preview URL.
+- `routes` binds `steno.nicolaischmid.com/*` in the `nicolaischmid.com` zone;
+  the `steno` record in NicolaiSchmid/dns is a proxied `AAAA 100::`. The
+  Worker also answers on its `workers.dev` URL, and every non-production
+  branch build gets a preview URL.
 
 Workers Builds settings (dashboard, Worker `steno` → Settings → Build):
 
@@ -60,8 +60,8 @@ Workers Builds settings (dashboard, Worker `steno` → Settings → Build):
 | Build variables | `SKIP_DEPENDENCY_INSTALL=1`, `NODE_VERSION=24`, `NEXT_TELEMETRY_DISABLED=1` |
 
 The install runs by hand from the repository root because the lockfile is
-there, not in `apps/site`. The watch paths take the place of Vercel's ignore
-command: the Rust and release branches have no `apps/site` and never touch
+there, not in `apps/site`. The watch paths keep
+other branches from building: the Rust and release branches have no `apps/site` and never touch
 these paths, so they never start a build. `pnpm` is the `packageManager`
 version (pnpm 11.9.0) through Corepack.
 
@@ -72,14 +72,6 @@ cd apps/site
 npx wrangler dev                 # serves out/ like production
 npx wrangler deploy --dry-run    # validates wrangler.jsonc, uploads nothing
 ```
-
-Until the cutover the Vercel project (team wasc, `steno`) keeps building
-from the root `vercel.json`: repository root as Root Directory (Vercel
-rejects a commit whose root directory does not exist before any ignore step,
-and the Rust branches have no `apps/site`), install filtered to
-`@steno/site...`, `pnpm build:site`, output `apps/site/out`, and an ignore
-command that skips commits without changes to the site. Its `headers` mirror
-`public/_headers`; keep the two in step until Vercel is retired.
 
 URLs, install commands and the platforms (name, whether a build is released,
 the note under it) live in `src/lib/site.ts`. Change them there, nowhere else.
