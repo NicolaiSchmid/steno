@@ -42,6 +42,7 @@ jobs:
   checks:
     name: Lint, typecheck & tests (serial)
     runs-on: ubicloud-standard-4
+    timeout-minutes: 10 # p95 about 1 min
     steps:
       - uses: actions/checkout@v4
 
@@ -81,6 +82,7 @@ jobs:
   delivery-preview:
     name: Delivery preview (OTA vs native build)
     runs-on: ubicloud-standard-4
+    timeout-minutes: 10 # p95 about 1 min
     steps:
       - uses: actions/checkout@v4
         with:

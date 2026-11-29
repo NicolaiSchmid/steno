@@ -40,7 +40,7 @@ jobs:
   aur:
     name: AUR package
     runs-on: ubicloud-standard-2
-    timeout-minutes: 15
+    timeout-minutes: 10 # p95 about 1 min
     # Unpinned on purpose: the package targets current Arch, and
     # check-aur.sh runs pacman -Syu anyway.
     container: archlinux:base-devel

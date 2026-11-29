@@ -80,6 +80,7 @@ jobs:
   decide:
     name: Decide (fingerprint gate)
     runs-on: ubicloud-standard-4
+    timeout-minutes: 10 # about 1 min
     outputs:
       ios_action: ${{ steps.lanes.outputs.ios_action }}
       ios_fingerprint: ${{ steps.lanes.outputs.ios_fingerprint }}
@@ -159,6 +160,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.ios_action == 'update'
     runs-on: ubicloud-standard-4
+    timeout-minutes: 15 # about 2 min; a deploy, so generous
     steps:
       - uses: actions/checkout@v4
 
@@ -301,6 +303,10 @@ jobs:
     needs: [decide, build-ios]
     if: needs.decide.outputs.ios_action == 'build'
     runs-on: ubicloud-standard-4
+    # `eas submit` waits for App Store Connect: 2 min on 2026-09-27, 217 min
+    # on 2026-09-28 (and that run succeeded), so only a cap below the
+    # 360-minute default.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 

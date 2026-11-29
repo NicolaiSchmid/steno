@@ -54,7 +54,8 @@ jobs:
   linux:
     name: Flake (x86_64-linux package and module)
     runs-on: ubicloud-standard-8
-    timeout-minutes: 120
+    # p95 9 min (12 on standard-8 with a cold store cache).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
