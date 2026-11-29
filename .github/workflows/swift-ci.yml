@@ -327,10 +327,15 @@ jobs:
           dest: ${{ runner.temp }}/setup-pnpm
           package_json_file: apps/macos/web/package.json
 
+      # The pnpm cache on hosted runners only. On Forge the cache's restore
+      # and save took 55 s and 60 s (job 135756236137, 2026-11-19), the same
+      # slow upload as the build directories above, while the install and
+      # build it feeds took 6 to 14 s; rust-ci.yml's macOS job installs the
+      # same dependencies there without the cache.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: apps/macos/web/pnpm-lock.yaml
 
       - name: Build web UI
