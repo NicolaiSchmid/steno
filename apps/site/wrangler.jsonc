@@ -3,7 +3,7 @@
 	// only the static export in out/. Workers Builds runs with apps/site as its
 	// root directory; the dashboard settings are in README.md (Hosting).
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "steno-site",
+	"name": "steno",
 	"compatibility_date": "2026-11-13",
 	"assets": {
 		"directory": "./out",
@@ -21,6 +21,9 @@
 	],
 	"workers_dev": true,
 	"preview_urls": true,
+	// Branch builds run `wrangler preview`, which needs this block; empty
+	// means the top-level settings apply.
+	"previews": {},
 	"observability": {
 		"enabled": true
 	}

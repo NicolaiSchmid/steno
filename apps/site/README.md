@@ -27,7 +27,7 @@ host in `NEXT_DEV_ALLOWED_ORIGINS`, comma-separated, or nothing hydrates.
 
 ## Hosting
 
-Production is a Cloudflare Worker with static assets only, `steno-site`,
+Production is a Cloudflare Worker with static assets only, `steno`,
 deployed by Workers Builds (Cloudflare's GitHub integration) from
 `wrangler.jsonc` in this directory. There is no Worker script: Cloudflare
 serves `out/` directly.
@@ -40,20 +40,21 @@ serves `out/` directly.
   `404.html` and status 404.
 - Response headers live in `public/_headers`, which the build copies to
   `out/_headers`: `Content-Type: image/png` for the extensionless
-  `/opengraph-image`, and a one-year immutable cache for `/fonts/*`.
+  `/opengraph-image`, and a one-year immutable cache for the content-hashed
+  `/_next/static/*`.
 - `routes` binds `steno.nicolaischmid.com/*` in the `nicolaischmid.com` zone.
   It takes effect once the `steno` record in NicolaiSchmid/dns is a proxied
   `AAAA 100::`; before that the Worker answers on its `workers.dev` URL, and
   every non-production branch build gets a preview URL.
 
-Workers Builds settings (dashboard, Worker `steno-site` → Settings → Build):
+Workers Builds settings (dashboard, Worker `steno` → Settings → Build):
 
 | Setting | Value |
 |---------|-------|
 | Root directory | `apps/site` |
 | Build command | `pnpm --dir ../.. install --frozen-lockfile --filter @steno/site... && pnpm build` |
 | Deploy command | `npx wrangler deploy` |
-| Non-production branch deploy command | `npx wrangler versions upload` |
+| Non-production branch deploy command | `npx wrangler preview` (needs the `previews` block in `wrangler.jsonc`) |
 | Build watch paths, include | `apps/site/*`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` |
 | Build watch paths, exclude | none |
 | Build variables | `SKIP_DEPENDENCY_INSTALL=1`, `NODE_VERSION=24`, `NEXT_TELEMETRY_DISABLED=1` |

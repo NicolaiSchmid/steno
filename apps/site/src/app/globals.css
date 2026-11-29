@@ -8,25 +8,10 @@
 @import "tailwindcss";
 
 /*
- * Geist and Geist Mono 1.9.2 from the geist npm package, self-hosted from
- * public/fonts (licence: /fonts/geist-OFL.txt). One variable file per family
- * covers every weight the page uses and all of its Latin, so there is no
- * subset split.
+ * Geist and Geist Mono 1.9.2 (licence: /fonts/geist-OFL.txt) are loaded by
+ * next/font in layout.tsx, which preloads both, blocks text until they arrive
+ * and sets --font-geist and --font-geist-mono.
  */
-@font-face {
-	font-family: "Geist";
-	font-style: normal;
-	font-weight: 100 900;
-	font-display: swap;
-	src: url(/fonts/geist-variable.woff2) format("woff2");
-}
-@font-face {
-	font-family: "Geist Mono";
-	font-style: normal;
-	font-weight: 100 900;
-	font-display: swap;
-	src: url(/fonts/geist-mono-variable.woff2) format("woff2");
-}
 
 :root {
 	color-scheme: dark;
@@ -81,9 +66,10 @@
 	--color-black: #000000;
 
 	--font-sans:
-		"Geist", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+		var(--font-geist), -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 	--font-mono:
-		"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+		var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
+		monospace;
 
 	--radius-*: initial;
 	--radius-xs: 4px;
@@ -311,6 +297,17 @@
 		padding: 14px 22px;
 		border-radius: 10px;
 		font-size: 15px;
+	}
+
+	/*
+	 * The download button for the visitor's platform: every variant is in the
+	 * HTML and the script in layout.tsx sets <html data-platform> before the
+	 * first paint, so the label never changes after load.
+	 */
+	html:not([data-platform="mac"]) [data-download="mac"],
+	html:not([data-platform="win"]) [data-download="win"],
+	html:not([data-platform="linux"]) [data-download="linux"] {
+		display: none;
 	}
 
 	/* The sticky nav: blur over the canvas, a hairline once scrolled. */
