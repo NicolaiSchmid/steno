@@ -1,0 +1,27 @@
+{
+	// The landing page on Cloudflare Workers static assets: no Worker script,
+	// only the static export in out/. Workers Builds runs with apps/site as its
+	// root directory; the dashboard settings are in README.md (Hosting).
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "steno-site",
+	"compatibility_date": "2026-11-13",
+	"assets": {
+		"directory": "./out",
+		// Same URLs as vercel.json's `cleanUrls` + `trailingSlash: false`:
+		// /recording-law serves recording-law.html, and both
+		// /recording-law.html and /recording-law/ redirect to /recording-law.
+		"html_handling": "drop-trailing-slash",
+		// Unknown paths get the exported 404 page with status 404.
+		"not_found_handling": "404-page"
+	},
+	// Inert until the steno record in NicolaiSchmid/dns points at Cloudflare
+	// (proxied AAAA 100::); until then the site answers on workers.dev.
+	"routes": [
+		{ "pattern": "steno.nicolaischmid.com/*", "zone_name": "nicolaischmid.com" }
+	],
+	"workers_dev": true,
+	"preview_urls": true,
+	"observability": {
+		"enabled": true
+	}
+}

@@ -35,4 +35,6 @@ minimumReleaseAgeExclude:
 # pnpm 11 requires dependency build scripts to be approved explicitly.
 allowBuilds:
   '@biomejs/biome': true
+  esbuild: true
   sharp: true
+  workerd: true
