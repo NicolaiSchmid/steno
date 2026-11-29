@@ -27,7 +27,7 @@ host in `NEXT_DEV_ALLOWED_ORIGINS`, comma-separated, or nothing hydrates.
 
 ## Hosting
 
-Production is a Cloudflare Worker with static assets only, `steno-site`,
+Production is a Cloudflare Worker with static assets only, `steno`,
 deployed by Workers Builds (Cloudflare's GitHub integration) from
 `wrangler.jsonc` in this directory. There is no Worker script: Cloudflare
 serves `out/` directly.
@@ -47,7 +47,7 @@ serves `out/` directly.
   `AAAA 100::`; before that the Worker answers on its `workers.dev` URL, and
   every non-production branch build gets a preview URL.
 
-Workers Builds settings (dashboard, Worker `steno-site` → Settings → Build):
+Workers Builds settings (dashboard, Worker `steno` → Settings → Build):
 
 | Setting | Value |
 |---------|-------|

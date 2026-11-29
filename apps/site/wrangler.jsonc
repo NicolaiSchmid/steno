@@ -3,7 +3,7 @@
 	// only the static export in out/. Workers Builds runs with apps/site as its
 	// root directory; the dashboard settings are in README.md (Hosting).
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "steno-site",
+	"name": "steno",
 	"compatibility_date": "2026-11-13",
 	"assets": {
 		"directory": "./out",
