@@ -6,7 +6,8 @@ import Testing
 
 /// `MeetingDetector` on `FakeProcessAudioActivity` and `ManualClock`: no
 /// real sleeping anywhere. `waitForSleepers` synchronises with the detector's
-/// timers (the poll is one sleeper, an armed debounce a second one).
+/// timers (the poll is one sleeper, an armed debounce a second one). An
+/// opening is reported at once, a release after the debounce.
 @Suite(.timeLimit(.minutes(2))) struct MeetingDetectorTests {
   static let faceTime = ProcessAudioActivity(
     pid: 4_242, bundleID: "com.apple.FaceTime", isRunningInput: true)
@@ -36,17 +37,15 @@ import Testing
     #expect(await clock.waitForSleepers(1), "the poll timer is armed")
 
     source.set([Self.faceTime])
-    #expect(await waitForSleepers(clock, exactly: 2), "the open debounce is armed")
-    source.set([])
-    #expect(await waitForSleepers(clock, exactly: 1), "released within the debounce: disarmed")
-    source.set([Self.faceTime, Self.idleZoom])
-    #expect(await waitForSleepers(clock, exactly: 2))
-
-    clock.advance(by: .seconds(2))
     var iterator = events.makeAsyncIterator()
     let opened = await iterator.next()
     #expect(opened == .microphoneOpened(bundleID: "com.apple.FaceTime", pid: 4_242))
+    #expect(clock.now == ManualClock.Instant(offset: .zero), "reported at once")
     #expect(await detector.holder == Self.faceTime)
+    source.set([])
+    #expect(await waitForSleepers(clock, exactly: 2), "the release debounce is armed")
+    source.set([Self.faceTime, Self.idleZoom])
+    #expect(await waitForSleepers(clock, exactly: 1), "back within the debounce: disarmed")
 
     // Still open two polls later: nothing new.
     #expect(await clock.waitForSleepers(1))
@@ -98,19 +97,16 @@ import Testing
     let before = source.snapshotCount
 
     source.setSilently([Self.zoom])
-    clock.advance(by: .seconds(2))  // the poll fires and arms the debounce
-    #expect(await clock.waitForSleepers(2))
-    #expect(source.snapshotCount > before)
-    clock.advance(by: .seconds(2))
+    clock.advance(by: .seconds(2))  // the poll fires and reports it
     var iterator = events.makeAsyncIterator()
     #expect(await iterator.next() == .microphoneOpened(bundleID: "us.zoom.xos", pid: 5_151))
+    #expect(source.snapshotCount > before)
     await detector.stop()
   }
 
-  /// The plan's acceptance: a microphone opened right after a poll, with no
-  /// HAL listener event, is reported within 3 s (1 s poll plus 2 s debounce).
-  /// With the earlier 2 s poll the worst case was 4 s.
-  @Test func withoutAListenerEventAnOpenedMicrophoneIsReportedWithinThreeSeconds() async throws {
+  /// A microphone opened right after a poll, with no HAL listener event, is
+  /// reported at the next poll, within 1 s.
+  @Test func withoutAListenerEventAnOpenedMicrophoneIsReportedWithinOneSecond() async throws {
     let clock = ManualClock()
     let source = FakeProcessAudioActivity()
     let detector = makeDetector(source, clock: clock)
@@ -122,12 +118,10 @@ import Testing
 
     source.setSilently([Self.zoom])
     clock.advance(by: .seconds(1))
-    #expect(await clock.waitForSleepers(2), "the poll fired and armed the debounce")
-    #expect(source.snapshotCount > before, "one second after opening, the poll has seen it")
-    clock.advance(by: .seconds(2))
     var iterator = events.makeAsyncIterator()
     #expect(await iterator.next() == .microphoneOpened(bundleID: "us.zoom.xos", pid: 5_151))
-    #expect(clock.now == ManualClock.Instant(offset: .seconds(3)))
+    #expect(source.snapshotCount > before, "one second after opening, the poll has seen it")
+    #expect(clock.now == ManualClock.Instant(offset: .seconds(1)))
     await detector.stop()
   }
 

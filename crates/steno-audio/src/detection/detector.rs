@@ -1,8 +1,10 @@
 //! Tells the app when another process opens the microphone (a call
 //! starting) and when it lets go: snapshots on every change notification
-//! and a 1 s poll, its own PID ignored, both edges debounced by 2 s on the
-//! injected [`Clock`]. Known limit: a second holder that overlaps the
-//! first is not reported until the microphone is released.
+//! and a 250 ms poll, its own PID ignored. An opened microphone is
+//! reported at once, as the call apps' own banners are; the release is
+//! debounced by 2 s on the injected [`Clock`], so a flapping input still
+//! yields one opened and one released. Known limit: a second holder that
+//! overlaps the first is not reported until the microphone is released.
 
 use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -16,7 +18,7 @@ use crate::clock::{Cancel, Clock};
 /// What the detector tells its subscribers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeetingEvent {
-    /// Another process has held the microphone for the debounce.
+    /// Another process opened the microphone.
     MicrophoneOpened {
         /// The holder's bundle identifier, when the HAL knows it.
         bundle_id: Option<String>,
@@ -63,10 +65,12 @@ struct Inner {
 }
 
 impl MeetingDetector {
-    /// How long a state must hold before it is reported.
+    /// How long a release must hold before it is reported, and a
+    /// microphone already open at `start`.
     pub const DEFAULT_DEBOUNCE: Duration = Duration::from_secs(2);
-    /// Between snapshots when no notification arrives.
-    pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+    /// Between snapshots when no notification arrives. Also catches a
+    /// device notification that came before the process's own flag.
+    pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
     /// `ignoring_pids` defaults to this process.
     #[must_use]
@@ -123,7 +127,7 @@ impl MeetingDetector {
     }
 
     /// Reads a first snapshot (an already-open microphone is reported after
-    /// the debounce like any other), then listens and polls. A `stop()` or
+    /// the debounce, once the caller has subscribed), then listens and polls. A `stop()` or
     /// a second `start()` meanwhile waits for it to finish.
     pub fn start(&self) -> Result<(), ActivityError> {
         // Held to the end, so a `stop()` cannot leave the threads running.
@@ -131,7 +135,7 @@ impl MeetingDetector {
         if self.is_running() {
             return Ok(());
         }
-        self.core.apply_snapshot()?;
+        self.core.apply_snapshot(false)?;
         let running = Cancel::new();
         let changes = self.core.source.changes();
         let listener = {
@@ -231,12 +235,13 @@ impl Core {
         if running.is_cancelled() {
             return;
         }
-        let _ = self.apply_snapshot();
+        let _ = self.apply_snapshot(true);
     }
 
-    /// Arms or disarms the debounce from the snapshot. The caller holds
-    /// `evaluating`.
-    fn apply_snapshot(self: &Arc<Self>) -> Result<(), ActivityError> {
+    /// Reports an opening at once when `open_at_once` and the last snapshot
+    /// saw the microphone closed, else arms or disarms the debounce from the
+    /// snapshot. The caller holds `evaluating`.
+    fn apply_snapshot(self: &Arc<Self>, open_at_once: bool) -> Result<(), ActivityError> {
         let mut active: Vec<ProcessAudioActivity> = self
             .source
             .snapshot()?
@@ -254,6 +259,7 @@ impl Core {
             .or_else(|| active.iter().find(|a| Some(a.pid) == observed_pid))
             .or_else(|| active.first())
             .cloned();
+        let seen_closed = inner.observed_active.is_none();
         inner.observed_active.clone_from(&current);
 
         let want_open = current.is_some();
@@ -261,6 +267,25 @@ impl Core {
         if want_open == is_open {
             // Back to the reported state within the debounce: forget the edge.
             Self::cancel_pending(&mut inner);
+            return Ok(());
+        }
+        // Seen closed, now open: report it at once. An opening still pending
+        // from `start` keeps its debounce, so its caller can subscribe first.
+        if open_at_once
+            && seen_closed
+            && let Some(process) = current
+        {
+            Self::cancel_pending(&mut inner);
+            let event = MeetingEvent::MicrophoneOpened {
+                bundle_id: process.bundle_id.clone(),
+                pid: process.pid,
+            };
+            inner.holder = Some(process);
+            let subscribers = inner.subscribers.clone();
+            drop(inner);
+            for subscriber in subscribers {
+                let _ = subscriber.send(event.clone());
+            }
             return Ok(());
         }
         if inner.pending.is_some() {

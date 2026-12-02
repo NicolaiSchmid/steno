@@ -5,11 +5,14 @@ import StenoCore
 /// and when it lets go. Reads `ProcessAudioActivitySource.snapshot()` on
 /// every HAL change notification and on a 1 s poll (the listener behaviour
 /// is undocumented, so the poll is the safety net; a snapshot is a handful of
-/// property reads), ignores its own PID, and debounces both edges by 2 s so
-/// a flapping input yields one `microphoneOpened` and one
-/// `microphoneReleased`. Worst case without a listener event: 3 s from the
-/// microphone opening to the event. Every timer runs on the injected `Clock`,
-/// so tests drive `ManualClock` and never sleep.
+/// property reads) and ignores its own PID. An opened microphone is reported
+/// at once, as the call apps' own banners are; the release is debounced by
+/// 2 s, so a flapping input still yields one `microphoneOpened` and one
+/// `microphoneReleased`. Worst case without a listener event: 1 s from the
+/// microphone opening to the event. A microphone already open at `start` is
+/// reported after the debounce, so the caller can subscribe first. Every
+/// timer runs on the injected `Clock`, so tests drive `ManualClock` and never
+/// sleep.
 ///
 /// Known v1 limit: when the reported holder releases the microphone and
 /// another process already holds it in the same snapshot, the microphone
@@ -80,10 +83,10 @@ public actor MeetingDetector {
   }
 
   /// Reads a first snapshot (an already-open microphone is reported after
-  /// the debounce like any other), then listens and polls.
+  /// the debounce), then listens and polls.
   public func start() throws {
     guard pollTask == nil else { return }
-    try evaluate()
+    try evaluate(openAtOnce: false)
     let source = self.source
     listenTask = Task { [weak self] in
       for await _ in source.changes() {
@@ -117,12 +120,13 @@ public actor MeetingDetector {
   }
 
   private func evaluateIgnoringErrors() {
-    try? evaluate()
+    try? evaluate(openAtOnce: true)
   }
 
-  /// Compares the snapshot with what was reported and arms or disarms the
-  /// debounce timer.
-  private func evaluate() throws {
+  /// Compares the snapshot with what was reported: reports an opening at
+  /// once when `openAtOnce` and the last snapshot saw the microphone closed,
+  /// else arms or disarms the debounce timer.
+  private func evaluate(openAtOnce: Bool) throws {
     let active = try source.snapshot()
       .filter { $0.isRunningInput && !ignoringPIDs.contains($0.pid) }
       .sorted { $0.pid < $1.pid }
@@ -130,6 +134,7 @@ public actor MeetingDetector {
     let current: ProcessAudioActivity? =
       active.first { $0.pid == holder?.pid } ?? active.first { $0.pid == observedActive?.pid }
       ?? active.first
+    let seenClosed = observedActive == nil
     observedActive = current
 
     let wantOpen = current != nil
@@ -137,6 +142,14 @@ public actor MeetingDetector {
     if wantOpen == isOpen {
       // Back to the reported state within the debounce: forget the edge.
       cancelPending()
+      return
+    }
+    // Seen closed, now open: report it at once. An opening still pending
+    // from `start` keeps its debounce.
+    if openAtOnce, seenClosed, let current {
+      cancelPending()
+      holder = current
+      emit(.microphoneOpened(bundleID: current.bundleID, pid: current.pid))
       return
     }
     guard pending == nil else { return }

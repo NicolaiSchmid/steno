@@ -126,8 +126,6 @@ fn sessions_drive_the_meeting_detector() {
         session(7_100, EndpointFlow::Render, SessionState::Active, TEAMS),
     ];
     source.set(processes_from_sessions(&call));
-    assert!(clock.wait_for_sleepers(2), "the open debounce is armed");
-    clock.advance(Duration::from_secs(2));
     assert_eq!(
         events.recv_timeout(HANG_GUARD).unwrap(),
         MeetingEvent::MicrophoneOpened {
