@@ -486,30 +486,29 @@ fn record(harness: &Harness, number: Option<u64>) {
     });
 }
 
-/// Through the real detector: the prompt comes after the 2 s debounce,
-/// goes with the release's, and a shorter blip never prompts.
+/// Through the real detector: the prompt comes as soon as the microphone
+/// opens and goes with the release's 2 s debounce; a flap back inside it
+/// keeps the prompt up.
 #[test]
-fn the_detector_s_events_reach_the_controller_after_the_debounce() {
+fn the_detector_s_events_reach_the_controller_as_the_microphone_opens() {
     let harness = harness();
     harness.controller.set_enabled(true);
-    // t = 0.5: Zoom opens the microphone; the poll sleeps until 1.0.
     advance(&harness, 1, 0.5);
+    // t = 0.5: Zoom opens the microphone and the prompt comes at once.
     harness.activity.set(vec![zoom()]);
-    // The poll and the debounce, due at 2.5.
-    advance(&harness, 2, 1.5);
-    assert!(
-        !harness.controller.has_prompt(),
-        "nothing inside the debounce"
-    );
-    advance(&harness, 2, 0.5);
     harness
         .panel
-        .wait_until("the prompt after the debounce", |shown| {
+        .wait_until("the prompt as the microphone opens", |shown| {
             shown == [Some(prompt("us.zoom.xos", 1))]
         });
 
-    // t = 2.75: Zoom lets go; the release's debounce ends at 4.75.
-    advance(&harness, 2, 0.25);
+    // The poll and the countdown; Zoom lets go, flaps back and lets go
+    // again: the release's debounce ends 2 s after the last.
+    assert!(harness.clock.wait_for_sleepers(2));
+    harness.activity.set(Vec::new());
+    assert!(harness.clock.wait_for_sleepers(3), "the release debounce");
+    harness.activity.set(vec![zoom()]);
+    assert!(harness.clock.wait_for_sleepers(2), "a flap back cancels it");
     harness.activity.set(Vec::new());
     advance(&harness, 3, 1.5);
     assert!(
@@ -520,28 +519,12 @@ fn the_detector_s_events_reach_the_controller_after_the_debounce() {
     harness
         .panel
         .wait_until("the release took the prompt down", |shown| {
-            shown.last() == Some(&None)
+            shown == [Some(prompt("us.zoom.xos", 1)), None]
         });
-
-    assert!(
-        harness.clock.wait_for_sleepers(1),
-        "the poll alone, the countdown withdrawn"
-    );
-    harness.activity.set(vec![zoom()]);
-    assert!(
-        harness.clock.wait_for_sleepers(2),
-        "the debounce armed again"
-    );
-    harness.activity.set(Vec::new());
-    assert!(harness.clock.wait_for_sleepers(1), "and was forgotten");
-    for _ in 0..5 {
-        advance(&harness, 1, 1.0);
-    }
-    assert_eq!(harness.panel.shown().len(), 2, "a blip is not a call");
 }
 
 /// A microphone already held when the detector starts (after a relaunch
-/// during a call) prompts after the debounce like any newly opened one.
+/// during a call) prompts after the debounce.
 #[test]
 fn a_call_already_under_way_at_launch_prompts() {
     let harness = harness();

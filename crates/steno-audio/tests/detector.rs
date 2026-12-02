@@ -1,6 +1,7 @@
 //! `MeetingDetector` on `FakeProcessAudioActivity` and `ManualClock`;
 //! `wait_for_sleepers` synchronises with the detector's timers (the poll is
-//! one sleeper, an armed debounce a second).
+//! one sleeper, an armed debounce a second). An opening is reported at
+//! once, a release after the debounce.
 
 // Test arithmetic: sample counts and dB values cast freely, and sample
 // rates compare exactly on purpose.
@@ -56,24 +57,23 @@ fn a_flapping_input_yields_one_opened_and_one_released() {
     assert!(clock.wait_for_sleepers(1), "the poll timer is armed");
 
     source.set(vec![face_time()]);
-    assert!(clock.wait_for_sleepers(2), "the open debounce is armed");
-    source.set(vec![]);
-    assert!(
-        clock.wait_for_sleepers(1),
-        "released within the debounce: disarmed"
-    );
-    source.set(vec![face_time(), idle_zoom()]);
-    assert!(clock.wait_for_sleepers(2));
-
-    clock.advance(Duration::from_secs(2));
     assert_eq!(
         next(&events),
         MeetingEvent::MicrophoneOpened {
             bundle_id: Some("com.apple.FaceTime".into()),
             pid: 4_242
-        }
+        },
+        "an opening is reported at once"
     );
+    assert_eq!(steno_audio::Clock::now(&*clock), Duration::ZERO);
     assert_eq!(detector.holder(), Some(face_time()));
+    source.set(vec![]);
+    assert!(clock.wait_for_sleepers(2), "the release debounce is armed");
+    source.set(vec![face_time(), idle_zoom()]);
+    assert!(
+        clock.wait_for_sleepers(1),
+        "back within the debounce: disarmed"
+    );
 
     // Still open two polls later: nothing new.
     assert!(clock.wait_for_sleepers(1));
@@ -126,27 +126,18 @@ fn own_process_is_ignored() {
 }
 
 #[test]
-fn the_poll_notices_what_the_listener_missed_within_three_seconds() {
+fn the_poll_notices_what_the_listener_missed_within_a_quarter_second() {
     let clock = Arc::new(ManualClock::new());
     let source = FakeProcessAudioActivity::new(vec![]);
     let detector = make_detector(&source, &clock);
     let events = detector.events();
     detector.start().unwrap();
     assert!(clock.wait_for_sleepers(1));
-    assert_eq!(detector.poll_interval(), Duration::from_secs(1));
+    assert_eq!(detector.poll_interval(), Duration::from_millis(250));
     let before = source.snapshot_count();
 
     source.set_silently(vec![zoom()]);
-    clock.advance(Duration::from_secs(1));
-    assert!(
-        clock.wait_for_sleepers(2),
-        "the poll fired and armed the debounce"
-    );
-    assert!(
-        source.snapshot_count() > before,
-        "one second after opening, the poll has seen it"
-    );
-    clock.advance(Duration::from_secs(2));
+    clock.advance(Duration::from_millis(250));
     assert_eq!(
         next(&events),
         MeetingEvent::MicrophoneOpened {
@@ -154,7 +145,11 @@ fn the_poll_notices_what_the_listener_missed_within_three_seconds() {
             pid: 5_151
         }
     );
-    assert_eq!(steno_audio::Clock::now(&*clock), Duration::from_secs(3));
+    assert!(
+        source.snapshot_count() > before,
+        "a quarter second after opening, the poll has seen it"
+    );
+    assert_eq!(steno_audio::Clock::now(&*clock), Duration::from_millis(250));
     detector.stop();
 }
 
@@ -166,6 +161,11 @@ fn an_already_open_microphone_is_reported_after_the_debounce() {
     let events = detector.events();
     detector.start().unwrap();
     assert!(clock.wait_for_sleepers(2), "poll plus debounce");
+    // The polls meanwhile leave the debounce armed: the caller subscribes
+    // after `start`.
+    clock.advance(Duration::from_millis(250));
+    assert!(clock.wait_for_sleepers(2));
+    assert!(events.try_recv().is_err(), "nothing inside the debounce");
     clock.advance(Duration::from_secs(2));
     assert_eq!(
         next(&events),
