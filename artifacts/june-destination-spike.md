@@ -19,7 +19,7 @@ open questions with code, tests and line references.
 | `DeliveryReceipt.remote: Option<RemoteItem { itemId, revision, contentSha256 }>`, absent from the JSON when `None` | `crates/steno-core/src/model/delivery.rs` |
 | `Destination::withdraw` with a no-op default (nothing calls it yet) | `crates/steno-core/src/protocols/destination.rs` |
 | `Settings.june: Option<JuneSettings { baseURL }>`; token in the secret store under `june-ingest-token` | `crates/steno-core/src/model/settings.rs` |
-| `DeliveryCoordinator::with_secrets`, used by the app's pipeline graph; June joins the destinations only when `settings.june` is set | `crates/steno-adapters/src/runtime/coordinator.rs`, `crates/steno-services/src/app.rs` |
+| `DeliveryCoordinator::with_secrets`: June joins the destinations only when `settings.june` is set. Deliberately not wired into the app's pipeline graph (`crates/steno-services/src/app.rs:284` keeps `DeliveryCoordinator::new`) until a plan approves the network path; a one-line switch there turns it on | `crates/steno-adapters/src/runtime/coordinator.rs` |
 | Tests against an in-process hyper stand-in for June's ingest endpoint | `crates/steno-adapters/tests/june.rs` |
 | Wire goldens, the bytes June replays | `Tests/Fixtures/snapshots/june/put-created.json`, `put-revised.json` |
 

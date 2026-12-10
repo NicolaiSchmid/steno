@@ -281,10 +281,7 @@ pub fn pipeline_dependencies(
         speech_engine.engine().clone(),
         engines.diarizer(),
         Arc::new(steno_pipeline::StoreSpeakerMemory::new(store.clone())),
-        Arc::new(DeliveryCoordinator::with_secrets(
-            store.clone(),
-            secrets.secrets.clone(),
-        )),
+        Arc::new(DeliveryCoordinator::new(store.clone())),
         store.clone(),
         events.clone(),
     )
