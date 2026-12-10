@@ -144,4 +144,22 @@ pub struct DeliveryReceipt {
     /// the Swift app still decodes the receipt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// The item a network destination holds for this meeting, in place of
+    /// files: `None` for a folder destination. Absent from the JSON when
+    /// `None`, so a folder receipt keeps its bytes and the Swift app, which
+    /// ignores keys it does not know, still decodes a remote one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteItem>,
+}
+
+/// What a network destination answered for the meeting it holds: its item
+/// id, the revision it stored and the SHA-256 of the content that revision
+/// carries, so a re-delivery of the same content sends nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteItem {
+    pub item_id: String,
+    pub revision: i64,
+    #[serde(with = "json::base64_bytes")]
+    pub content_sha256: Vec<u8>,
 }

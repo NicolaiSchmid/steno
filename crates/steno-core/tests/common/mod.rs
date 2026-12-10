@@ -242,6 +242,7 @@ pub fn populate(store: &Store) -> Meeting {
                 }],
                 renderer_version: 3,
                 warnings: Vec::new(),
+                remote: None,
             }),
         })
         .unwrap();

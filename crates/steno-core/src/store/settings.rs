@@ -277,6 +277,10 @@ mod tests {
                 task_tag: None,
                 extra: serde_json::Map::new(),
             }),
+            june: Some(crate::model::JuneSettings {
+                base_url: "https://june.example".to_owned(),
+                extra: serde_json::Map::new(),
+            }),
             ..Settings::default()
         };
         let serialized: Vec<String> = object(&settings).unwrap().keys().cloned().collect();

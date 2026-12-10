@@ -69,6 +69,13 @@ pub struct Settings {
     /// `None` means the Obsidian destination is not configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obsidian: Option<ObsidianSettings>,
+    /// `None` means the June destination is off. Its token lives in the
+    /// secret store under [`JuneSettings::TOKEN_KEY`], never here. A
+    /// rolled-back Swift app drops this row on its next save (it rewrites
+    /// every row), so the destination is off again there; an older Rust build
+    /// ignores and keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub june: Option<JuneSettings>,
     /// The phone handover port, `0` for one the system chooses; `None` means the
     /// platform's. Not shown in Settings; `STENO_HANDOVER_PORT` wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +116,7 @@ impl Settings {
             default_template_id: Meeting::DEFAULT_TEMPLATE_ID.to_owned(),
             launch_at_login: true,
             obsidian: None,
+            june: None,
             handover_port: None,
             self_person_id: None,
         }
@@ -138,4 +146,24 @@ pub struct ObsidianSettings {
     /// back.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The June destination's typed settings: where finished meetings go. The
+/// bearer token is a secret ([`JuneSettings::TOKEN_KEY`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuneSettings {
+    /// The ingest base URL, for example `https://apis.junepartner.com`;
+    /// requests go to `<baseURL>/ingest/v1/steno/meetings/<id>`.
+    #[serde(rename = "baseURL")]
+    pub base_url: String,
+    /// Fields this build does not know, kept so a load, edit and save writes them
+    /// back.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl JuneSettings {
+    /// The secret store key of the ingest token.
+    pub const TOKEN_KEY: &'static str = "june-ingest-token";
 }
