@@ -16,10 +16,16 @@ async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 iana-time-zone.workspace = true
+# The June destination (spike): HTTPS over rustls with the `ring` provider,
+# as `steno-llm`; no OpenSSL on any platform.
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # `Destination::deliver` runs the blocking delivery under `spawn_blocking`.
-tokio.workspace = true
+# `time` for the June destination's retry waits.
+tokio = { workspace = true, features = ["time"] }
 unicode-normalization.workspace = true
 uuid.workspace = true
 
@@ -27,6 +33,12 @@ uuid.workspace = true
 # The doctests render the core's sample export.
 steno-core = { path = "../steno-core", features = ["testing"] }
 tempfile.workspace = true
+# The in-process June stand-in the June tests deliver to.
+bytes.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
 
 [lints]
 workspace = true

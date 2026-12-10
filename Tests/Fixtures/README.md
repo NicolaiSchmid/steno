@@ -20,6 +20,7 @@ case-insensitive by default.
 | `snapshots/obsidian/` | One golden per adapter renderer output and variant; `VERSION` pins `ArtifactRenderer.version` to a SHA-256 over the goldens, so a golden change without a version bump fails `RendererVersionTests` |
 | `snapshots/platforms/` | The Rust folder note's goldens for a call recorded on Windows (`windows/`) and Linux (`linux/`): copies of `obsidian/`'s goldens of the same name with "Windows call" or "Linux call" where the info line says "Mac call". Read by the Rust tests only. They sit outside `obsidian/`, so `RendererVersionTests` does not hash them. A change to `obsidian/folder-note-plain-utc.md` or `obsidian/folder-note-wikilink-berlin.md` is copied here by hand; the Rust renderer tests fail until it is |
 | `snapshots/macos/` | The macOS app's four detail tabs (Summary, Transcript, Tasks, Scratchpad) as text lines for the sample meeting, from `TabText` in `apps/macos`; checked by `TabTextSnapshotTests` in the app's hostless test bundle |
+| `snapshots/june/` | The June destination's request bodies (spike, `artifacts/june-destination-spike.md`): `put-created.json` for `exports/meeting-export.json`, `put-revised.json` for it after a speaker is named; compared byte for byte by `crates/steno-adapters/tests/june.rs` (`STENO_UPDATE_SNAPSHOTS=1` rewrites them) and replayed by June's tests |
 | `snapshots/` (other) | Golden outputs of later workstreams' renderers |
 
 The compressed audio fixtures, read by the Rust tests through

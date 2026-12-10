@@ -5205,9 +5205,16 @@ name = "steno-adapters"
 version = "0.11.0-rc.5"
 dependencies = [
  "async-trait",
+ "bytes",
  "chrono",
  "chrono-tz",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iana-time-zone",
+ "reqwest",
+ "rustls",
+ "serde",
  "serde_json",
  "steno-core",
  "tempfile",

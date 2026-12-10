@@ -5,10 +5,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use steno_core::{
-    Delivery, DeliveryDispatcher, DeliveryStatus, Destination, Settings, Store, async_trait,
+    Delivery, DeliveryDispatcher, DeliveryStatus, Destination, SecretStore, Settings, Store,
+    async_trait,
 };
 use uuid::Uuid;
 
+use crate::june::JuneDestination;
 use crate::obsidian::ObsidianFolderDestination;
 
 /// Every destination the settings configure, in delivery order.
@@ -56,6 +58,18 @@ impl DeliveryCoordinator {
         Self::with_destinations(store, Box::new(Self::destinations_for), Box::new(Utc::now))
     }
 
+    /// The coordinator over the stored settings' destinations, the June
+    /// one included when configured, its token read from `secrets`
+    /// ([`DeliveryCoordinator::destinations_with_secrets`]).
+    #[must_use]
+    pub fn with_secrets(store: Arc<Store>, secrets: Arc<dyn SecretStore>) -> Self {
+        Self::with_destinations(
+            store,
+            Box::new(move |settings| Self::destinations_with_secrets(settings, &secrets)),
+            Box::new(Utc::now),
+        )
+    }
+
     /// A coordinator with its own destination list and clock.
     #[must_use]
     pub fn with_destinations(
@@ -84,6 +98,20 @@ impl DeliveryCoordinator {
                 )) as Arc<dyn Destination>
             })
             .collect()
+    }
+
+    /// [`DeliveryCoordinator::destinations_for`], then June when the
+    /// settings turn it on.
+    #[must_use]
+    pub fn destinations_with_secrets(
+        settings: &Settings,
+        secrets: &Arc<dyn SecretStore>,
+    ) -> Vec<Arc<dyn Destination>> {
+        let mut destinations = Self::destinations_for(settings);
+        destinations.extend(settings.june.iter().map(|june| {
+            Arc::new(JuneDestination::new(june, Arc::clone(secrets))) as Arc<dyn Destination>
+        }));
+        destinations
     }
 
     /// Fails every stored row with `reason`, so unloadable settings leave
