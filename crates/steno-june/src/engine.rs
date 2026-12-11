@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::StreamExt as _;
-use steno_core::{Delivery, DeliveryStatus, Destination as _, Person};
+use steno_core::{Delivery, DeliveryStatus, Person};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -108,6 +108,9 @@ pub struct Link {
     /// Meetings whose `putMeeting` is under way: their deletion waits, so
     /// it cannot reach June before the upload and leave the upload behind.
     uploading: Mutex<std::collections::BTreeSet<Uuid>>,
+    /// One delivery per meeting at a time, the coordinator's and the
+    /// loop's alike, so an older export never lands after a newer one.
+    deliveries: Mutex<std::collections::HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Marks a meeting as uploading while it lives.
@@ -155,6 +158,7 @@ impl Link {
             now,
             calls: tokio::sync::RwLock::new(true),
             uploading: Mutex::new(std::collections::BTreeSet::new()),
+            deliveries: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -206,6 +210,19 @@ impl Link {
     pub(crate) async fn call_permit(&self) -> Option<tokio::sync::RwLockReadGuard<'_, bool>> {
         let permit = self.calls.read().await;
         (*permit).then_some(permit)
+    }
+
+    /// The meeting's delivery lock, held from reading the export to keeping
+    /// the receipt.
+    pub(crate) async fn delivery_lock(&self, meeting_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = self
+            .deliveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(meeting_id)
+            .or_default()
+            .clone();
+        lock.lock_owned().await
     }
 
     /// Marks `meeting_id` as uploading until the guard drops.
@@ -610,6 +627,7 @@ impl Link {
         destination: &JuneDestination,
         meeting_id: Uuid,
     ) -> Result<Option<Result<(), CallError>>, CallError> {
+        let _delivering = self.delivery_lock(meeting_id).await;
         let Some(export) = self.local.export(meeting_id).await.map_err(local_error)? else {
             return Ok(None);
         };
@@ -627,7 +645,7 @@ impl Link {
             last_attempt_at: Some((self.now)()),
             receipt: receipt.clone(),
         };
-        let outcome = match destination.deliver(&export, receipt.as_ref()).await {
+        let outcome = match destination.deliver_locked(&export, receipt.as_ref()).await {
             Ok(receipt) => {
                 delivery.receipt = Some(receipt);
                 delivery.status = DeliveryStatus::Delivered;

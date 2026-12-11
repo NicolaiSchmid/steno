@@ -77,20 +77,10 @@ impl JuneDestination {
             }
         }
     }
-}
 
-#[async_trait]
-impl Destination for JuneDestination {
-    fn id(&self) -> &str {
-        DESTINATION_ID
-    }
-
-    async fn validate(&self) -> BoundaryResult<()> {
-        self.link.api()?.whoami().await?;
-        Ok(())
-    }
-
-    async fn deliver(
+    /// [`Destination::deliver`] with the meeting's delivery lock already
+    /// held.
+    pub(crate) async fn deliver_locked(
         &self,
         meeting: &MeetingExport,
         previous: Option<&DeliveryReceipt>,
@@ -130,5 +120,31 @@ impl Destination for JuneDestination {
             answer.revision,
             wire.content_sha256,
         ))
+    }
+}
+
+#[async_trait]
+impl Destination for JuneDestination {
+    fn id(&self) -> &str {
+        DESTINATION_ID
+    }
+
+    async fn validate(&self) -> BoundaryResult<()> {
+        self.link.api()?.whoami().await?;
+        Ok(())
+    }
+
+    /// Takes the meeting's delivery lock and reads the export again under
+    /// it: the export the coordinator read may be older than one the loop
+    /// delivered meanwhile.
+    async fn deliver(
+        &self,
+        meeting: &MeetingExport,
+        previous: Option<&DeliveryReceipt>,
+    ) -> BoundaryResult<DeliveryReceipt> {
+        let _delivering = self.link.delivery_lock(meeting.meeting.id).await;
+        let fresh = self.link.local.export(meeting.meeting.id).await?;
+        self.deliver_locked(fresh.as_ref().unwrap_or(meeting), previous)
+            .await
     }
 }
