@@ -446,11 +446,34 @@ impl Link {
             }
         }
         for id in profiles {
+            // Consent given again since: nothing to delete any more.
+            if !self
+                .state
+                .read(|state| state.profiles_deleted_here.contains(&id))
+            {
+                continue;
+            }
             match api.delete_profile(id).await? {
-                DeleteStatus::Deleted | DeleteStatus::Unknown => self.state.update(|state| {
-                    state.profiles_deleted_here.remove(&id);
-                    state.profiles.remove(&id);
-                }),
+                DeleteStatus::Deleted | DeleteStatus::Unknown => {
+                    let now = (self.now)();
+                    self.state.update(|state| {
+                        state.profiles_deleted_here.remove(&id);
+                        match state.profiles.get_mut(&id) {
+                            // Consent given again while the deletion ran:
+                            // it still holds now, after the deletion, and
+                            // is dated so; June revives the profile for a
+                            // confirmation later than its tombstone.
+                            Some(profile) if profile.consent.is_some() => {
+                                if let Some(consent) = profile.consent.as_mut() {
+                                    consent.confirmed_at = now;
+                                }
+                            }
+                            _ => {
+                                state.profiles.remove(&id);
+                            }
+                        }
+                    });
+                }
             }
         }
         Ok(())

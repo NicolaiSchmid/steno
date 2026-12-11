@@ -1076,3 +1076,29 @@ async fn a_delivery_of_a_meeting_deleted_meanwhile_sends_nothing() {
         [] as [steno_june::testing::Call; 0]
     );
 }
+
+/// Consent given again while the profile's deletion runs is kept.
+#[tokio::test]
+async fn consent_renewed_during_the_deletion_is_kept() {
+    // Ahead of June's clock, so the renewed consent dates after its
+    // tombstone at millisecond precision.
+    let harness = harness_with_clock(Box::new(|| Utc::now() + TimeDelta::seconds(1)));
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    harness.link.set_consent(ada.id, None);
+    let link = harness.link.clone();
+    let person = ada.id;
+    harness.june.before_answer(move |path, _| {
+        if path == paths::DELETE_PROFILE {
+            link.set_consent(person, Some(ConsentKind::Confirmed));
+        }
+    });
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.link.consent(ada.id).is_some());
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    harness.link.push_profiles().await.unwrap();
+    assert!(harness.june.profile(&id_string(ada.id)).is_some());
+}
