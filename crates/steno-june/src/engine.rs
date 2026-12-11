@@ -730,17 +730,9 @@ impl Link {
         let account = api.whoami().await?;
         // Another account than the state remembers: its consents, queued
         // deletions and delivery rows belong to the previous one.
-        let switched = self.state.update(|state| {
-            let switched = state
-                .account
-                .as_ref()
-                .is_some_and(|previous| previous.user_id != account.user_id);
-            if switched {
-                state.sign_out();
-            }
-            state.account = Some(account.clone());
-            switched
-        });
+        let switched = self
+            .state
+            .update(|state| state.enter(&account, &self.deployment));
         if switched {
             self.local
                 .forget_june_deliveries()
@@ -828,7 +820,8 @@ impl Link {
         };
         api.register_device(device).await?;
         let account = api.whoami().await?;
-        self.state.update(|state| state.account = Some(account));
+        self.state
+            .update(|state| state.enter(&account, &self.deployment));
         let mut changes = api.subscribe_changes().await?;
         loop {
             let outcome = tokio::select! {

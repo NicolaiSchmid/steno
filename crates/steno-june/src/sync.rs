@@ -354,16 +354,8 @@ impl JuneSync {
             .await
             .map_err(|error| AuthError::Storage(error.to_string()))?;
         let fresh = self.state.update(|state| {
-            let switched = state
-                .account
-                .as_ref()
-                .is_some_and(|previous| previous.user_id != account.user_id);
-            if switched {
-                state.sign_out();
-            }
-            let fresh = switched || state.account.is_none();
-            state.account = Some(account.clone());
-            fresh
+            let new = state.account.is_none();
+            state.enter(&account, &endpoints.convex_url) || new
         });
         if fresh {
             // A new sign-in or another account: no June row from before

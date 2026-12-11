@@ -41,6 +41,9 @@ pub struct SyncState {
     pub device_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<Account>,
+    /// The deployment the bookkeeping below belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<String>,
     /// Meetings deleted in Steno whose `deleteMeeting` has not gone
     /// through: never sent again, retried until June confirms.
     #[serde(default)]
@@ -70,6 +73,7 @@ impl SyncState {
         SyncState {
             device_id: Uuid::new_v4(),
             account: None,
+            deployment: None,
             deleted_here: BTreeSet::new(),
             deleted_in_june: BTreeSet::new(),
             leftover_files: BTreeMap::new(),
@@ -83,6 +87,22 @@ impl SyncState {
     #[must_use]
     pub fn is_deleted(&self, meeting_id: Uuid) -> bool {
         self.deleted_here.contains(&meeting_id) || self.deleted_in_june.contains(&meeting_id)
+    }
+
+    /// Records the account and deployment a session syncs with. Another
+    /// account or deployment than the one remembered starts over (as
+    /// [`SyncState::sign_out`]): its consents, revisions and queued
+    /// deletions belong to the previous one. True when it started over.
+    pub fn enter(&mut self, account: &Account, deployment: &str) -> bool {
+        let switched = self.account.as_ref().is_some_and(|previous| {
+            previous.user_id != account.user_id || self.deployment.as_deref() != Some(deployment)
+        });
+        if switched {
+            self.sign_out();
+        }
+        self.account = Some(account.clone());
+        self.deployment = Some(deployment.to_owned());
+        switched
     }
 
     /// Sign-out: everything but the device id goes, the consents too: they
