@@ -102,10 +102,7 @@ impl JuneDestination {
         {
             return Ok(previous.clone());
         }
-        let answer = {
-            let _uploading = self.link.uploading(id);
-            self.put(&wire.value).await?
-        };
+        let answer = self.put(&wire.value).await?;
         if self.link.state.read(|state| state.is_deleted(id)) {
             // Deleted while it uploaded; the deletion goes next.
             return Err(Box::new(DestinationError::Deleted));

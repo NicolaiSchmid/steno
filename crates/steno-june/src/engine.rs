@@ -108,34 +108,14 @@ pub struct Link {
     /// Open until sign-out: every call the destination makes holds a read
     /// guard, so [`Link::close`] waits for the calls under way.
     calls: tokio::sync::RwLock<bool>,
-    /// Meetings whose `putMeeting` is under way: their deletion waits, so
-    /// it cannot reach June before the upload and leave the upload behind.
-    uploading: Mutex<std::collections::BTreeSet<Uuid>>,
     /// One delivery per meeting at a time, the coordinator's and the
-    /// loop's alike, so an older export never lands after a newer one.
+    /// loop's alike, so an older export never lands after a newer one; a
+    /// deletion of the meeting takes it too, so it follows the upload.
     deliveries: Mutex<std::collections::HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     /// Told each meeting a pass delivered after it had failed or waited, so
     /// the app can finish what a delivery completes (the audio's deferred
     /// retention).
     redelivered: Mutex<Option<RedeliveredHook>>,
-}
-
-/// Marks a meeting as uploading while it lives.
-pub(crate) struct Uploading<'a> {
-    link: &'a Link,
-    meeting_id: Uuid,
-}
-
-impl Drop for Uploading<'_> {
-    fn drop(&mut self) {
-        self.link
-            .uploading
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.meeting_id);
-        // A deletion that waited for this upload goes now.
-        self.link.poke();
-    }
 }
 
 impl Link {
@@ -164,7 +144,6 @@ impl Link {
             status: Mutex::new(SyncStatus::default()),
             now,
             calls: tokio::sync::RwLock::new(true),
-            uploading: Mutex::new(std::collections::BTreeSet::new()),
             deliveries: Mutex::new(std::collections::HashMap::new()),
             redelivered: Mutex::new(None),
         })
@@ -255,18 +234,6 @@ impl Link {
             .or_default()
             .clone();
         lock.lock_owned().await
-    }
-
-    /// Marks `meeting_id` as uploading until the guard drops.
-    pub(crate) fn uploading(&self, meeting_id: Uuid) -> Uploading<'_> {
-        self.uploading
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(meeting_id);
-        Uploading {
-            link: self,
-            meeting_id,
-        }
     }
 
     /// Drops the connection: sign-out.
@@ -454,12 +421,13 @@ impl Link {
             return Ok(());
         }
         let api = self.api()?;
-        let uploading = self
-            .uploading
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        for id in meetings.into_iter().filter(|id| !uploading.contains(id)) {
+        for id in meetings {
+            // After any delivery of the meeting under way: the deletion
+            // must not reach June before its upload.
+            let _delivering = self.delivery_lock(id).await;
+            if !self.state.read(|state| state.deleted_here.contains(&id)) {
+                continue;
+            }
             match api.delete_meeting(id).await? {
                 DeleteStatus::Deleted | DeleteStatus::Unknown => {
                     self.state.update(|state| state.deleted_here.remove(&id));
