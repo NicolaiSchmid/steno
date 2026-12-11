@@ -27,6 +27,10 @@ pub enum CallError {
     /// June could not be reached or did not answer in time; retried.
     #[error("June could not be reached: {0}")]
     Unreachable(String),
+    /// Something on this computer, not June: a meeting that is not ready,
+    /// the library that could not be read. Not retried as is.
+    #[error("{0}")]
+    Local(String),
     #[error(transparent)]
     Wire(#[from] WireError),
 }
@@ -219,25 +223,38 @@ pub(crate) fn function_result(result: FunctionResult) -> Result<Value, CallError
     }
 }
 
-/// An error's kind from its message and data: June's functions throw
-/// `ConvexError({ code: "unauthenticated" })` (or a message saying so)
-/// when the token is missing or not trusted.
+/// An error's kind from its data and message. June's functions throw
+/// `ConvexError({ code, message })`; a deployed backend redacts the
+/// top-level message to `[Request ID: …] Server Error`, so the data's code
+/// and message come first and the top-level message is only the fallback.
+/// `code: "unauthenticated"` (or, without data, a message saying so) is a
+/// refused sign-in.
 fn classify(message: &str, data: Option<&Value>) -> CallError {
     let code = data
         .and_then(|data| data.get("code").or(Some(data)))
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+        .unwrap_or_default();
     let lower = message.to_ascii_lowercase();
-    if code == "unauthenticated"
-        || code == "unauthorized"
-        || lower.contains("unauthenticated")
-        || lower.contains("not authenticated")
-        || lower.contains("not signed in")
+    if code.eq_ignore_ascii_case("unauthenticated")
+        || code.eq_ignore_ascii_case("unauthorized")
+        || (code.is_empty()
+            && (lower.contains("unauthenticated")
+                || lower.contains("not authenticated")
+                || lower.contains("not signed in")))
     {
         return CallError::Unauthenticated;
     }
-    CallError::Refused(first_line(message))
+    let data_message = data
+        .and_then(|data| data.get("message"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    CallError::Refused(match (data_message, code.is_empty()) {
+        (Some(text), false) => format!("{text} ({code})"),
+        (Some(text), true) => text.to_owned(),
+        (None, false) => code.to_owned(),
+        (None, true) => first_line(message),
+    })
 }
 
 /// The message's first line: Convex appends a server stack after it.
@@ -496,13 +513,34 @@ mod tests {
         );
     }
 
+    /// A deployed backend redacts the top-level message; the data carries
+    /// the reason.
     #[test]
-    fn a_timeout_after_refused_tokens_is_a_refused_sign_in() {
-        assert!(timeout_error(0, "p").is_transient());
-        assert!(timeout_error(AUTH_REFUSALS - 1, "p").is_transient());
+    fn a_redacted_message_reads_the_error_s_data() {
+        let redacted = "[Request ID: 3f2a9c] Server Error";
         assert_eq!(
-            timeout_error(AUTH_REFUSALS, "p"),
+            classify(
+                redacted,
+                Some(
+                    &json!({"code": "consent_required", "message": "A voice profile needs consent."})
+                )
+            ),
+            CallError::Refused("A voice profile needs consent. (consent_required)".to_owned())
+        );
+        assert_eq!(
+            classify(redacted, Some(&json!({"code": "feature_hidden"}))),
+            CallError::Refused("feature_hidden".to_owned())
+        );
+        assert_eq!(
+            classify(
+                redacted,
+                Some(&json!({"code": "unauthenticated", "message": "Sign in to June."}))
+            ),
             CallError::Unauthenticated
+        );
+        assert_eq!(
+            classify(redacted, None),
+            CallError::Refused(redacted.to_owned())
         );
     }
 

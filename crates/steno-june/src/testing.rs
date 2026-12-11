@@ -13,6 +13,18 @@ use tokio::sync::watch;
 
 use crate::transport::{CallError, Results, Transport};
 
+/// June's caps: ids per kind in `ackDeletions`, meetings and profiles in
+/// one `changes` answer, the arguments of `putMeeting`.
+pub const MAX_IDS: usize = 500;
+pub const CHANGES_MEETINGS: usize = 2_000;
+pub const CHANGES_PROFILES: usize = 500;
+pub const MAX_ARGUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+/// A refusal as the transport reads June's `ConvexError({ code })`.
+fn refusal(code: &str) -> CallError {
+    CallError::Refused(code.to_owned())
+}
+
 /// One call as June saw it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
@@ -25,6 +37,9 @@ struct Item {
     revision: i64,
     hash: Vec<u8>,
     deleted: bool,
+    /// When it was deleted; a profile tombstone revives for a consent
+    /// confirmed later.
+    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
     body: Value,
 }
 
@@ -140,6 +155,7 @@ impl FakeJune {
     pub fn delete_meeting_in_june(&self, id: &str) {
         if let Some(item) = self.lock().meetings.get_mut(id) {
             item.deleted = true;
+            item.deleted_at = Some(chrono::Utc::now());
             item.revision += 1;
             item.body = Value::Null;
         }
@@ -150,6 +166,7 @@ impl FakeJune {
     pub fn delete_profile_in_june(&self, id: &str) {
         if let Some(item) = self.lock().profiles.get_mut(id) {
             item.deleted = true;
+            item.deleted_at = Some(chrono::Utc::now());
             item.revision += 1;
             item.body = Value::Null;
         }
@@ -168,6 +185,7 @@ impl FakeJune {
                     revision,
                     hash: Vec::new(),
                     deleted: false,
+                    deleted_at: None,
                     body: profile,
                 },
             );
@@ -184,7 +202,7 @@ impl FakeJune {
     }
 
     fn changes(inner: &Inner, device: &str) -> Value {
-        let list = |items: &BTreeMap<String, Item>, key: &str| -> Vec<Value> {
+        let list = |items: &BTreeMap<String, Item>, key: &str, cap: usize| -> Vec<Value> {
             items
                 .iter()
                 .filter(|(id, item)| {
@@ -198,11 +216,12 @@ impl FakeJune {
                         "updatedAt": 0,
                     })
                 })
+                .take(cap)
                 .collect()
         };
         json!({
-            "meetings": list(&inner.meetings, "meetingId"),
-            "profiles": list(&inner.profiles, "personId"),
+            "meetings": list(&inner.meetings, "meetingId", CHANGES_MEETINGS),
+            "profiles": list(&inner.profiles, "personId", CHANGES_PROFILES),
         })
     }
 
@@ -238,6 +257,9 @@ impl FakeJune {
                 Ok(json!({"deviceId": device}))
             }
             "steno/sync:putMeeting" => {
+                if args.to_string().len() > MAX_ARGUMENT_BYTES {
+                    return Err(refusal("too_large"));
+                }
                 let meeting = args["meeting"].clone();
                 let id = meeting["meeting"]["id"]
                     .as_str()
@@ -264,6 +286,7 @@ impl FakeJune {
                                 revision: 1,
                                 hash,
                                 deleted: false,
+                                deleted_at: None,
                                 body: meeting,
                             },
                         );
@@ -278,6 +301,7 @@ impl FakeJune {
                     Some(item) => {
                         if !item.deleted {
                             item.deleted = true;
+                            item.deleted_at = Some(chrono::Utc::now());
                             item.revision += 1;
                             item.body = Value::Null;
                         }
@@ -290,6 +314,11 @@ impl FakeJune {
             }
             "steno/sync:changes" => Ok(Self::changes(&inner, &device)),
             "steno/sync:ackDeletions" => {
+                for key in ["meetingIds", "personIds"] {
+                    if args[key].as_array().is_some_and(|ids| ids.len() > MAX_IDS) {
+                        return Err(refusal("too_many_ids"));
+                    }
+                }
                 for key in ["meetingIds", "personIds"] {
                     for id in args[key].as_array().into_iter().flatten() {
                         let id = id.as_str().unwrap_or_default().to_owned();
@@ -306,11 +335,28 @@ impl FakeJune {
             "steno/sync:putProfile" => {
                 let profile = args["profile"].clone();
                 if profile.get("consent").is_none_or(Value::is_null) {
-                    return Err(CallError::Refused("a profile needs consent".to_owned()));
+                    return Err(refusal("consent_required"));
                 }
                 let id = profile["personId"].as_str().unwrap_or_default().to_owned();
                 let hash = sha256(profile.to_string().as_bytes());
+                let confirmed_at = profile["consent"]["confirmedAt"]
+                    .as_str()
+                    .and_then(steno_core::json::parse_date);
                 Ok(match inner.profiles.get_mut(&id) {
+                    // A consent confirmed after the deletion revives it.
+                    Some(item)
+                        if item.deleted
+                            && confirmed_at
+                                .zip(item.deleted_at)
+                                .is_some_and(|(confirmed, deleted)| confirmed > deleted) =>
+                    {
+                        item.deleted = false;
+                        item.deleted_at = None;
+                        item.revision += 1;
+                        item.hash = hash;
+                        item.body = profile;
+                        json!({"status": "revised", "revision": item.revision})
+                    }
                     Some(item) if item.deleted => {
                         json!({"status": "deleted", "revision": item.revision})
                     }
@@ -330,6 +376,7 @@ impl FakeJune {
                                 revision: 1,
                                 hash,
                                 deleted: false,
+                                deleted_at: None,
                                 body: profile,
                             },
                         );
@@ -342,6 +389,7 @@ impl FakeJune {
                 Ok(match inner.profiles.get_mut(&id) {
                     Some(item) => {
                         item.deleted = true;
+                        item.deleted_at = Some(chrono::Utc::now());
                         item.revision += 1;
                         item.body = Value::Null;
                         inner.acked.insert((device, id));

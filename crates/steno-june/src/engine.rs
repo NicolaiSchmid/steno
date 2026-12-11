@@ -80,6 +80,10 @@ impl Backoff {
     }
 }
 
+/// The most ids of one kind `ackDeletions` takes in a call (June refuses
+/// more with `too_many_ids`).
+pub const ACK_BATCH: usize = 500;
+
 /// How long a failed June row waits before a pass tries it again; a
 /// pending row goes on the next pass. Long enough that a meeting June
 /// refuses is not sent every few minutes, short enough that an outage
@@ -379,17 +383,24 @@ impl Link {
         if gone.is_empty() && voices_gone.is_empty() {
             return Ok(());
         }
-        self.api()?.ack_deletions(&gone, &voices_gone).await?;
-        self.state.update(|state| {
-            for id in &gone {
-                state.deleted_in_june.remove(id);
+        let api = self.api()?;
+        let (mut meetings, mut voices) = (gone.chunks(ACK_BATCH), voices_gone.chunks(ACK_BATCH));
+        loop {
+            let (meetings, voices) = (meetings.next().unwrap_or(&[]), voices.next().unwrap_or(&[]));
+            if meetings.is_empty() && voices.is_empty() {
+                return Ok(());
             }
-            for id in &voices_gone {
-                state.profiles_deleted_in_june.remove(id);
-                state.profiles.remove(id);
-            }
-        });
-        Ok(())
+            api.ack_deletions(meetings, voices).await?;
+            self.state.update(|state| {
+                for id in meetings {
+                    state.deleted_in_june.remove(id);
+                }
+                for id in voices {
+                    state.profiles_deleted_in_june.remove(id);
+                    state.profiles.remove(id);
+                }
+            });
+        }
     }
 
     /// Removes a person's voice here; the person and their name stay, as
@@ -656,7 +667,7 @@ impl Link {
                 Err(error
                     .downcast_ref::<CallError>()
                     .cloned()
-                    .unwrap_or_else(|| CallError::Refused(error.to_string())))
+                    .unwrap_or_else(|| CallError::Local(error.to_string())))
             }
         };
         if !self.state.read(|state| state.is_deleted(meeting_id)) {
@@ -750,7 +761,7 @@ impl Link {
                 .deliver_one(destination, meeting_id)
                 .await?
                 .ok_or_else(|| {
-                    CallError::Refused(format!("{meeting_id} is not a ready meeting"))
+                    CallError::Local(format!("{meeting_id} is not a ready meeting here"))
                 })?;
             delivered.push((meeting_id, outcome.err().map(|error| error.to_string())));
         }
@@ -858,7 +869,7 @@ fn is_deleted(change: &&Change) -> bool {
 
 #[allow(clippy::needless_pass_by_value)]
 fn local_error(error: steno_core::protocols::BoxError) -> CallError {
-    CallError::Refused(format!("this computer's library: {error}"))
+    CallError::Local(format!("this computer's library: {error}"))
 }
 
 /// What [`Link::sync_once`] saw and left.

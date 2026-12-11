@@ -39,11 +39,15 @@ fn now() -> DateTime<Utc> {
 }
 
 fn harness() -> Harness {
+    harness_with_clock(Box::new(now))
+}
+
+fn harness_with_clock(clock: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>) -> Harness {
     let store = Arc::new(Store::in_memory().unwrap());
     let june = FakeJune::new();
     let state = Arc::new(SharedState::new(Box::new(MemoryStateStore::default())));
     let library = Arc::new(StoreLibrary::new(store.clone()));
-    let link = Link::with_clock(DEPLOYMENT, state, library.clone(), Box::new(now));
+    let link = Link::with_clock(DEPLOYMENT, state, library.clone(), clock);
     link.connected(JuneApi::new(Arc::new(june.clone()), link.device_id()));
     let destination = JuneDestination::with_retry(
         link.clone(),
@@ -765,6 +769,38 @@ async fn a_consent_withdrawn_while_another_profile_uploads_is_not_sent() {
     assert_eq!(sent.len(), 1, "only the first went");
 }
 
+/// With a consent confirmed after the deletion, June revives the profile.
+#[tokio::test]
+async fn consent_given_again_after_a_withdrawal_reaches_june() {
+    let harness = harness_with_clock(Box::new(Utc::now));
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    harness.link.set_consent(ada.id, None);
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.june.profile(&id_string(ada.id)).is_none());
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    assert!(harness.june.profile(&id_string(ada.id)).is_some());
+    assert!(harness.link.consent(ada.id).is_some());
+    assert!(
+        harness
+            .store
+            .person(ada.id)
+            .unwrap()
+            .unwrap()
+            .embedding
+            .is_some()
+    );
+}
+
+/// June still refusing a profile (a consent no later than its deletion):
+/// the consent goes, the voice stays here.
 #[tokio::test]
 async fn consent_given_again_after_a_withdrawal_keeps_the_voice_here() {
     let harness = harness();
@@ -951,4 +987,39 @@ async fn a_retried_delivery_tells_the_app_and_receipts_belong_to_one_account() {
     let puts = harness.june.calls_to(paths::PUT_MEETING).len();
     harness.deliver(meeting.id).await;
     assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), puts + 1);
+}
+
+/// June takes at most 500 ids per kind in one acknowledgement.
+#[tokio::test]
+async fn many_june_deletions_are_acknowledged_in_batches() {
+    let harness = harness();
+    for n in 0..501 {
+        harness
+            .link
+            .meeting_deleted_in_june(Uuid::from_u128(0xD000 + n));
+    }
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    let acks: Vec<usize> = harness
+        .june
+        .calls_to(paths::ACK_DELETIONS)
+        .iter()
+        .map(|call| call.args["meetingIds"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(acks, [500, 1]);
+    assert_eq!(harness.link.sync_state().deleted_in_june.len(), 0);
+}
+
+/// `FakeJune` refuses more than 500 ids, as June does.
+#[tokio::test]
+async fn june_refuses_more_than_500_ids_in_one_acknowledgement() {
+    let harness = harness();
+    let ids: Vec<Uuid> = (0..501).map(|n| Uuid::from_u128(0xE000 + n)).collect();
+    assert_eq!(
+        harness.link.api().unwrap().ack_deletions(&ids, &[]).await,
+        Err(CallError::Refused("too_many_ids".to_owned()))
+    );
 }
