@@ -69,6 +69,15 @@ pub struct Settings {
     /// `None` means the Obsidian destination is not configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obsidian: Option<ObsidianSettings>,
+    /// `Some` while Steno is signed in to June (June mode,
+    /// `.plans/2026-12-11-june-sync.md`); `None` is local mode, the
+    /// default, in which Steno makes no call to June. The refresh token
+    /// lives in the secret store, never here. A rolled-back Swift app drops
+    /// this row on its next save (it rewrites every row), which leaves that
+    /// app in local mode, the only mode it has; an older Rust build ignores
+    /// and keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub june: Option<JuneSettings>,
     /// The phone handover port, `0` for one the system chooses; `None` means the
     /// platform's. Not shown in Settings; `STENO_HANDOVER_PORT` wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +118,7 @@ impl Settings {
             default_template_id: Meeting::DEFAULT_TEMPLATE_ID.to_owned(),
             launch_at_login: true,
             obsidian: None,
+            june: None,
             handover_port: None,
             self_person_id: None,
         }
@@ -134,6 +144,25 @@ pub struct ObsidianSettings {
     /// Tag appended to every task line; `None` for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_tag: Option<String>,
+    /// Fields this build does not know, kept so a load, edit and save writes them
+    /// back.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// June mode's settings: the deployment and the sign-in client this
+/// computer signed in to, recorded at sign-in so a later default does not
+/// move a signed-in computer to another deployment.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuneSettings {
+    /// June's Convex deployment, for example
+    /// `https://june-prod.convex.modusservice.com`.
+    #[serde(rename = "convexURL")]
+    pub convex_url: String,
+    /// The `WorkOS` client the refresh token belongs to.
+    #[serde(rename = "clientID")]
+    pub client_id: String,
     /// Fields this build does not know, kept so a load, edit and save writes them
     /// back.
     #[serde(flatten)]

@@ -81,6 +81,8 @@ const SETTINGS_STATES: readonly State[] = [
 		"phone-unavailable",
 	],
 	["iphone-waiting", "section=iphone&scenario=phone-waiting", "phone-waiting"],
+	["june-signed-out", "section=export&scenario=june-signed-out", "june-card"],
+	["june-signed-in", "section=export&scenario=june-signed-in", "june-voices"],
 ];
 
 const ONBOARDING_SIZE: Size = { width: 560, height: 620 };

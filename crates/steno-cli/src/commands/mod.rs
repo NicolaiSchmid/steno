@@ -3,6 +3,7 @@
 pub mod deliver;
 pub mod dev;
 pub mod export;
+pub mod june;
 pub mod process;
 pub mod record;
 
@@ -25,6 +26,9 @@ pub enum Command {
     Export(export::Export),
     /// Deliver a processed meeting to every configured destination.
     Deliver(deliver::Deliver),
+    /// June mode's sync against a Convex deployment and an access token,
+    /// for end-to-end tests.
+    June(june::June),
     /// Developer tools.
     Dev(dev::Dev),
 }

@@ -244,9 +244,9 @@ fn a_receipt_keeps_its_warnings_and_one_without_reads_and_encodes_as_swifts() {
     let receipt: DeliveryReceipt = serde_json::from_str(swift).unwrap();
     assert_eq!(receipt.warnings, Vec::<String>::new());
     assert_eq!(
-        serde_json::to_value(&receipt).unwrap().to_string(),
+        steno_core::json::to_column_string(&receipt).unwrap(),
         swift,
-        "no warnings key (a map without preserve_order sorts its keys)"
+        "no warnings and no remote key"
     );
 
     let warned = DeliveryReceipt {

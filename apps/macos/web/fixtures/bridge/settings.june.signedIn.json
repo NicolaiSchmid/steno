@@ -1,0 +1,32 @@
+{
+  "account" : {
+    "email" : "nicolai@example.com",
+    "name" : "Nicolai Schmid"
+  },
+  "lastSyncedAt" : "2026-09-29T12:50:00.000Z",
+  "needsSignIn" : false,
+  "profiles" : [
+    {
+      "consent" : "self",
+      "inJune" : true,
+      "isMe" : true,
+      "name" : "Nicolai Schmid",
+      "personID" : "00000000-0000-0000-0000-000000000033"
+    },
+    {
+      "inJune" : false,
+      "isMe" : false,
+      "name" : "Lena Vogel",
+      "personID" : "00000000-0000-0000-0000-000000000034"
+    }
+  ],
+  "signedIn" : true,
+  "signingIn" : false,
+  "statements" : {
+    "confirmed" : "This person agreed that June keeps their voice profile to recognise them in my meetings.",
+    "own" : "This is my own voice. June may keep it to recognise me in my meetings.",
+    "version" : "2026-12-11"
+  },
+  "subtitle" : "Signed in as nicolai@example.com",
+  "syncError" : "June could not be reached: connection refused"
+}

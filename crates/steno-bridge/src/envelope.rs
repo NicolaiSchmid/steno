@@ -20,6 +20,10 @@ string_enum! {
         SettingsExport = "settings.export",
         SettingsPhone = "settings.iphone",
         Onboarding = "onboarding",
+        /// June mode (`.plans/2026-12-11-june-sync.md`): published only by a
+        /// host that offers it, so a page without this snapshot shows local
+        /// mode alone. The Swift host never publishes it.
+        SettingsJune = "settings.june",
     }
 }
 
@@ -123,6 +127,16 @@ string_enum! {
         /// Pair again while phone handover waits: removes the paired phones
         /// and makes a new pairing. Replies `ConfirmReply`.
         SettingsPhonePairAgain = "settings.iphone.pairAgain",
+        /// "Sign in with June": opens the sign-in page in the browser and
+        /// waits for it. `JuneSignInParams`.
+        SettingsJuneSignIn = "settings.june.signIn",
+        SettingsJuneCancelSignIn = "settings.june.cancelSignIn",
+        /// Stops the sync and returns to local mode; every meeting stays on
+        /// this computer. Replies `ConfirmReply`.
+        SettingsJuneSignOut = "settings.june.signOut",
+        /// Records or withdraws the consent for one voice profile.
+        /// `JuneConsentParams`.
+        SettingsJuneSetConsent = "settings.june.setConsent",
 
         OnboardingRequest = "onboarding.request",
         OnboardingSkip = "onboarding.skip",

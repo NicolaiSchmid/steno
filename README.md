@@ -13,7 +13,7 @@
 <p align="center">
   <b>Steno records your meetings without joining them, turns the recording into a summary,
   transcript and tasks on your own Mac, and writes the result into your Obsidian vault.</b><br>
-  No bot in the call. No cloud account. No subscription. Audio never leaves the machine.
+  No bot in the call. No cloud account needed. No subscription. Audio never leaves the machine.
 </p>
 
 <p align="center">
@@ -226,8 +226,9 @@ taken via Continuity and in-person meetings.
 <td width="50%" valign="top">
 
 **Everything on your Mac**<br>
-Transcription, diarization and speaker matching run on-device. The only network traffic
-Steno generates is transcript text to the LLM endpoint you chose.
+Transcription, diarization and speaker matching run on-device. In local mode, the
+default, the only network traffic Steno generates is transcript text to the LLM endpoint
+you chose.
 
 </td>
 </tr>
@@ -289,10 +290,16 @@ running on the same Mac. Base URL and API key, nothing else.
 | Meeting audio | Stays on your Mac, in a folder you choose. Deleted per your retention setting. |
 | Transcript text | Sent to the LLM endpoint **you** configure, and only there. |
 | Speaker voice embeddings | Stored in the local SQLite database. Never uploaded. |
-| Summary, tasks, notes | Written to your vault. The app never runs git or syncs anything itself. |
+| Summary, tasks, notes | Written to your vault. The app never runs git. |
 | Phone recordings | Travel from your iPhone to your Mac over the local network only, TLS with pinned keys. |
 
-There is no Steno server. Disk encryption is FileVault's job.
+That is local mode, the default. There is no Steno server. Disk encryption is FileVault's job.
+
+**June mode** is opt-in: Settings > Export > Sign in with June (the desktop app; the Swift Mac
+app has local mode only). June receives the transcript, summary, speaker names and
+suggestions, and the voice profiles you consented to; never audio. A meeting deleted on
+either side is deleted on the other, and signing out stops the sync and keeps every meeting
+on this computer. Details: [`.plans/2026-12-11-june-sync.md`](.plans/2026-12-11-june-sync.md).
 
 ## Phone companion
 

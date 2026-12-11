@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod general;
+pub mod june;
 pub mod llm;
 pub mod obsidian;
 pub mod overview;
@@ -14,6 +15,7 @@ use steno_core::{Settings, Store, StoreError};
 
 pub use audio::{AudioSettingsViewModel, FolderUsageState};
 pub use general::GeneralSettingsViewModel;
+pub use june::JuneSettingsViewModel;
 pub use llm::{KeyRead, LlmPreset, LlmSettingsViewModel};
 pub use obsidian::ObsidianSettingsViewModel;
 pub use phones::PhonesSettingsViewModel;

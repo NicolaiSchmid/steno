@@ -47,6 +47,7 @@ fn receipt(root: &str) -> DeliveryReceipt {
         ],
         renderer_version: 1,
         warnings: Vec::new(),
+        remote: None,
     }
 }
 
@@ -280,6 +281,7 @@ impl Destination for RecordingDestination {
             files: vec![],
             renderer_version: 7,
             warnings: Vec::new(),
+            remote: None,
         })
     }
 }

@@ -71,14 +71,14 @@ use serde_json::{Value, to_value};
 use steno_bridge::{
     AppPhone, AssetIdParams, BridgeError, BridgeEvent, BridgeHost, BridgeTopic, BridgeWindow,
     ChosenPathReply, ConfirmDestructiveParams, ConfirmReply, DeviceIdParams, EventSink,
-    ExportUpdateParams, MeetingIdParams, OpenUrlParams, Outcome, PageLayoutParams, PermissionKind,
-    PermissionKindParams, PermissionState, Platform, PlayTurnParams, RecordingState,
-    RejectSpeakerParams, SaveNotesParams, SelectSpeakerParams, SetAutomaticUpdatesParams,
-    SetBoolParams, SetFilterParams, SetQueryParams, SetRetentionParams, SetStringParams,
-    SetTabParams, SetTagFilterParams, SetTagsParams, SetTemplateParams, SetTurnSpeakerParams,
-    SettingsSection, SetupStepParams, SpeakerIdParams, SpeakerOption, SpeakerOptionKind,
-    SpeakerOptionReason, SpeakerOptionsParams, SpeakerOptionsReply, StartRecordingParams,
-    SummariesUpdateParams, TURN_AUDIO_LIMIT_SECONDS, WindowParams,
+    ExportUpdateParams, JuneConsentParams, JuneSignInParams, MeetingIdParams, OpenUrlParams,
+    Outcome, PageLayoutParams, PermissionKind, PermissionKindParams, PermissionState, Platform,
+    PlayTurnParams, RecordingState, RejectSpeakerParams, SaveNotesParams, SelectSpeakerParams,
+    SetAutomaticUpdatesParams, SetBoolParams, SetFilterParams, SetQueryParams, SetRetentionParams,
+    SetStringParams, SetTabParams, SetTagFilterParams, SetTagsParams, SetTemplateParams,
+    SetTurnSpeakerParams, SettingsSection, SetupStepParams, SpeakerIdParams, SpeakerOption,
+    SpeakerOptionKind, SpeakerOptionReason, SpeakerOptionsParams, SpeakerOptionsReply,
+    StartRecordingParams, SummariesUpdateParams, TURN_AUDIO_LIMIT_SECONDS, WindowParams,
 };
 use steno_core::paths::file_url_path;
 use steno_core::protocols::SecretKey;
@@ -95,9 +95,10 @@ use crate::publisher::TopicPublisher;
 use crate::recording_feed::{self, RecordingFeed};
 use crate::services::{RecorderStatus, Services, VaultRefusal};
 use crate::settings::{
-    AudioSettingsViewModel, GeneralSettingsViewModel, KeyRead, LlmPreset, LlmSettingsViewModel,
-    ObsidianSettingsViewModel, PhonesSettingsViewModel, SpeechSettingsViewModel, llm::Probe,
-    obsidian::VaultSave, overview, snapshots as settings_snapshots,
+    AudioSettingsViewModel, GeneralSettingsViewModel, JuneSettingsViewModel, KeyRead, LlmPreset,
+    LlmSettingsViewModel, ObsidianSettingsViewModel, PhonesSettingsViewModel,
+    SpeechSettingsViewModel, llm::Probe, obsidian::VaultSave, overview,
+    snapshots as settings_snapshots,
 };
 use crate::setup::engine_notice;
 use crate::speakers::{OptionKind, OptionTag, SelectError, SpeakerOption as ModelOption};
@@ -210,6 +211,7 @@ struct Inner {
     llm: LlmSettingsViewModel,
     obsidian: ObsidianSettingsViewModel,
     phones: PhonesSettingsViewModel,
+    june: JuneSettingsViewModel,
     subtitles: BTreeMap<SettingsSection, String>,
     onboarding: OnboardingViewModel,
     publisher: TopicPublisher,
@@ -368,7 +370,8 @@ impl std::fmt::Debug for Host {
 }
 
 /// Every topic, in the order `page.ready` publishes them. `recording`
-/// comes from its feed instead.
+/// comes from its feed instead; `settings.june` follows them where the
+/// services offer June ([`Services::june`]).
 pub const TOPICS: [BridgeTopic; 12] = [
     BridgeTopic::App,
     BridgeTopic::Recording,
@@ -532,6 +535,9 @@ impl Host {
         let mut phones = PhonesSettingsViewModel::new(&services);
         phones.load(&services);
         phones.refresh(&services);
+        let mut june = JuneSettingsViewModel::default();
+        june.refresh(&services);
+        june.load_voices(&services);
         let subtitles = overview::refresh(&own, &services, config.platform, &config.version);
         let mut onboarding = OnboardingViewModel::new(config.platform);
         onboarding.load(&own, &services, key);
@@ -549,6 +555,7 @@ impl Host {
             TOPICS
                 .into_iter()
                 .filter(|topic| *topic != BridgeTopic::Recording)
+                .chain(services.june.is_some().then_some(BridgeTopic::SettingsJune))
                 .collect(),
         );
         let shared = Arc::new(Shared {
@@ -572,6 +579,7 @@ impl Host {
                 llm,
                 obsidian,
                 phones,
+                june,
                 subtitles,
                 onboarding,
                 publisher,
@@ -784,6 +792,10 @@ impl Host {
                 inner.subtitle(SettingsSection::Phone),
                 self.shared.config.platform,
             )),
+            BridgeTopic::SettingsJune => {
+                return crate::settings::june::snapshot(&inner.june, &self.shared.services)
+                    .and_then(|snapshot| to_value(snapshot).ok());
+            }
             BridgeTopic::Onboarding => to_value(onboarding::snapshot(
                 &inner.onboarding,
                 &inner.speech,
@@ -952,6 +964,11 @@ impl Host {
             if forced || mark.is_none() || mark != inner.reloaded_at {
                 inner.reloaded_at = mark;
                 self.reload_rows(inner);
+                if self.shared.services.june.is_some() {
+                    // Names, voices and June's deletions arrive through the store.
+                    inner.june.load_voices(&self.shared.services);
+                    inner.publisher.schedule(BridgeTopic::SettingsJune);
+                }
                 self.follow_stored_settings(inner, true);
             }
             self.follow_outside_the_store(inner);
@@ -1019,6 +1036,9 @@ impl Host {
             .phones
             .refresh_after_pairing(&self.shared.services, now);
         inner.publisher.schedule(BridgeTopic::SettingsPhone);
+        if inner.june.refresh(&self.shared.services) {
+            inner.publisher.schedule(BridgeTopic::SettingsJune);
+        }
         let player = &self.shared.services.clip_player;
         let (playing, failed) = (player.playing(), player.failed());
         if playing != inner.playing_clip || failed != inner.failed_clip {
@@ -1035,6 +1055,21 @@ impl Host {
             }
         }
         self.follow_key_and_subtitles(inner);
+    }
+
+    /// June's account or sync state moved: the `settings.june` topic is
+    /// published again.
+    pub fn june_changed(&self) {
+        self.command(&[BridgeTopic::SettingsJune], |inner| {
+            inner.june.refresh(&self.shared.services);
+            inner.june.load_voices(&self.shared.services);
+        });
+    }
+
+    fn finish_june(&self, outcome: steno_core::protocols::BoundaryResult<()>, failed: &str) {
+        self.command(&[BridgeTopic::SettingsJune], |inner| {
+            inner.june.finish(outcome, failed, &self.shared.services);
+        });
     }
 
     /// Pokes the `recording` feed and returns with no lock taken, so the
@@ -2070,6 +2105,9 @@ impl BridgeHost for Host {
                     // and the forgotten entry is not recorded again.
                     if deleted {
                         forgotten.folder = None;
+                        if let Some(june) = &self.shared.services.june {
+                            june.meeting_deleted(params.meeting_id);
+                        }
                         inner.progress.apply(
                             &MeetingEvent::Deleted {
                                 meeting_id: params.meeting_id,
@@ -2187,6 +2225,8 @@ impl BridgeHost for Host {
             .deliveries
             .iter()
             .filter_map(|delivery| delivery.receipt.as_ref())
+            // A remote receipt (June) names no folder on this computer.
+            .filter(|receipt| receipt.remote.is_none())
             .map(|receipt| Path::new(&receipt.root).join(&receipt.folder))
             .next()
             .ok_or_else(|| BridgeError::not_found("Nothing has been exported yet."))?;
@@ -2786,6 +2826,54 @@ impl BridgeHost for Host {
         let outcome = handover.pair_again();
         self.finish_phones_busy(|phones, services| phones.finish_pair_again(outcome, services));
         Ok(ConfirmReply { confirmed: true })
+    }
+
+    /// Signs in with the lock released: the browser may take minutes. The
+    /// page sees `signingIn` from the service while it waits.
+    fn settings_june_sign_in(&self, params: JuneSignInParams) -> Outcome<()> {
+        let Some(june) = self.shared.services.june.clone() else {
+            return Err(BridgeError::failed("June is not available in this app."));
+        };
+        self.june_changed();
+        let outcome = june.sign_in(params.method);
+        self.finish_june(outcome, crate::settings::june::SIGN_IN_FAILED);
+        Ok(())
+    }
+
+    fn settings_june_cancel_sign_in(&self) -> Outcome<()> {
+        if let Some(june) = &self.shared.services.june {
+            june.cancel_sign_in();
+        }
+        self.june_changed();
+        Ok(())
+    }
+
+    /// Asks first; sign-out keeps every meeting on this computer.
+    fn settings_june_sign_out(&self) -> Outcome<ConfirmReply> {
+        let Some(june) = self.shared.services.june.clone() else {
+            return Ok(ConfirmReply { confirmed: false });
+        };
+        let prompt = ConfirmDestructiveParams {
+            title: "Sign out of June?".to_owned(),
+            message: "Steno stops sending meetings to June. Every meeting stays on this computer, and the meetings already in June stay there.".to_owned(),
+            confirm_title: "Sign out".to_owned(),
+        };
+        if !self.confirm(&prompt) {
+            return Ok(ConfirmReply { confirmed: false });
+        }
+        let outcome = june.sign_out();
+        self.finish_june(outcome, crate::settings::june::SIGN_OUT_FAILED);
+        Ok(ConfirmReply { confirmed: true })
+    }
+
+    fn settings_june_set_consent(&self, params: JuneConsentParams) -> Outcome<()> {
+        if let Some(june) = &self.shared.services.june {
+            june.set_consent(params.person_id, params.consent);
+        }
+        self.command(&[BridgeTopic::SettingsJune], |inner| {
+            inner.june.load_voices(&self.shared.services);
+        });
+        Ok(())
     }
 
     fn onboarding_request(&self, params: PermissionKindParams) -> Outcome<()> {

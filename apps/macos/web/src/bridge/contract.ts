@@ -50,6 +50,9 @@ export const bridgeTopics = [
 	"settings.export",
 	"settings.iphone",
 	"onboarding",
+	// Rust host only: June mode. A host without it never publishes the
+	// topic, and the page shows local mode alone.
+	"settings.june",
 ] as const;
 export type BridgeTopic = (typeof bridgeTopics)[number];
 
@@ -123,6 +126,10 @@ export const bridgeMethods = [
 	"settings.iphone.revoke",
 	"settings.iphone.tryAgain",
 	"settings.iphone.pairAgain",
+	"settings.june.signIn",
+	"settings.june.cancelSignIn",
+	"settings.june.signOut",
+	"settings.june.setConsent",
 	"onboarding.request",
 	"onboarding.skip",
 	"onboarding.refresh",
@@ -805,6 +812,41 @@ export const phoneSettingsSnapshot = z
 	.strict();
 export type PhoneSettingsSnapshot = z.infer<typeof phoneSettingsSnapshot>;
 
+export const juneConsentKind = z.enum(["self", "confirmed"]);
+export const juneSignInMethod = z.enum(["email", "google", "microsoft"]);
+
+/** Rust host only: June mode (`.plans/2026-12-11-june-sync.md`). */
+export const juneSettingsSnapshot = z
+	.object({
+		subtitle: z.string(),
+		signedIn: z.boolean(),
+		signingIn: z.boolean(),
+		account: z
+			.object({ email: z.string().optional(), name: z.string().optional() })
+			.strict()
+			.optional(),
+		needsSignIn: z.boolean(),
+		lastSyncedAt: isoDate.optional(),
+		syncError: z.string().optional(),
+		profiles: z.array(
+			z
+				.object({
+					personID: uuid,
+					name: z.string(),
+					isMe: z.boolean(),
+					consent: juneConsentKind.optional(),
+					inJune: z.boolean(),
+				})
+				.strict(),
+		),
+		statements: z
+			.object({ version: z.string(), own: z.string(), confirmed: z.string() })
+			.strict(),
+		...errorFields,
+	})
+	.strict();
+export type JuneSettingsSnapshot = z.infer<typeof juneSettingsSnapshot>;
+
 export const onboardingSnapshot = z
 	.object({
 		page: z.enum(["import", "permissions", "setup"]),
@@ -901,6 +943,7 @@ export const topicSchemas = {
 	"settings.export": exportSettingsSnapshot,
 	"settings.iphone": phoneSettingsSnapshot,
 	onboarding: onboardingSnapshot,
+	"settings.june": juneSettingsSnapshot,
 } as const satisfies Record<BridgeTopic, z.ZodTypeAny>;
 export type TopicSnapshot<T extends BridgeTopic> = z.infer<
 	(typeof topicSchemas)[T]
@@ -989,6 +1032,11 @@ export const exportUpdateParams = z
 	})
 	.strict();
 export const deviceIDParams = z.object({ deviceID: uuid }).strict();
+export const juneSignInParams = z.object({ method: juneSignInMethod }).strict();
+/** `consent` absent withdraws it. */
+export const juneConsentParams = z
+	.object({ personID: uuid, consent: juneConsentKind.optional() })
+	.strict();
 export const setupStepParams = z
 	.object({ step: z.enum(["summaries", "vault"]) })
 	.strict();
@@ -1079,6 +1127,10 @@ export const methodParams = {
 	"settings.iphone.revoke": deviceIDParams,
 	"settings.iphone.tryAgain": null,
 	"settings.iphone.pairAgain": null,
+	"settings.june.signIn": juneSignInParams,
+	"settings.june.cancelSignIn": null,
+	"settings.june.signOut": null,
+	"settings.june.setConsent": juneConsentParams,
 	"onboarding.request": permissionKindParams,
 	"onboarding.skip": permissionKindParams,
 	"onboarding.refresh": null,
@@ -1110,6 +1162,7 @@ export const methodReplies = {
 	"meeting.setKeepAudio": confirmReply,
 	"settings.recording.chooseFolder": chosenPathReply,
 	"settings.iphone.pairAgain": confirmReply,
+	"settings.june.signOut": confirmReply,
 	"settings.export.chooseVault": chosenPathReply,
 	"onboarding.chooseVault": chosenPathReply,
 	"ui.confirmDestructive": confirmReply,
@@ -1181,4 +1234,7 @@ export const fixtureSchemas = {
 	"meeting.detail.keyWithheld": meetingDetailSnapshot,
 	"settings.iphone.waiting": phoneSettingsSnapshot,
 	"onboarding.handoff": onboardingSnapshot,
+	"settings.june.signedIn": juneSettingsSnapshot,
+	"params.settings.june.signIn": juneSignInParams,
+	"params.settings.june.setConsent": juneConsentParams,
 } as const satisfies Record<string, z.ZodTypeAny>;

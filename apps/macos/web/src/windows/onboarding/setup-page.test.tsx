@@ -1,10 +1,32 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { loadFixtureSnapshots } from "@/bridge/mock-transport";
 import { callsTo, createBridgeHarness, renderWithBridge } from "@/test/bridge";
 import { OnboardingWindow } from "./onboarding-window";
 
 describe("SetupPage", () => {
+	it("offers Sign in with June first where the host has June mode", async () => {
+		const user = userEvent.setup();
+		const june = (await loadFixtureSnapshots())["settings.june"];
+		const harness = await createBridgeHarness("scenario=onboarding-setup", {
+			"settings.june": june,
+		});
+		renderWithBridge(<OnboardingWindow />, harness);
+		expect(screen.getByTestId("june-card")).toBeInTheDocument();
+		await user.click(screen.getByTestId("june-sign-in-email"));
+		expect(callsTo(harness.transport, "settings.june.signIn")).toEqual([
+			{ method: "settings.june.signIn", params: { method: "email" } },
+		]);
+	});
+
+	it("shows local mode alone without June", async () => {
+		const harness = await createBridgeHarness("scenario=onboarding-setup");
+		renderWithBridge(<OnboardingWindow />, harness);
+		expect(screen.getByTestId("setup-summaries")).toBeInTheDocument();
+		expect(screen.queryByTestId("june-card")).not.toBeInTheDocument();
+	});
+
 	it("opens both rows with the endpoint form and the vault chooser", async () => {
 		const user = userEvent.setup();
 		const harness = await createBridgeHarness("scenario=onboarding-setup-open");

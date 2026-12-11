@@ -679,6 +679,69 @@ fn settings_iphone_waiting() {
     );
 }
 
+/// The host produces `settings.june`: June offered, signed out (local
+/// mode).
+#[test]
+fn settings_june() {
+    let harness = Harness::builder().with_june().build();
+    assert_parity(
+        "settings.june",
+        &harness.snapshot(BridgeTopic::SettingsJune),
+        &[],
+    );
+}
+
+/// The host produces `settings.june.signedIn`: the account, the last sync
+/// and its error, "me" with consent and a voice without.
+#[test]
+fn settings_june_signed_in() {
+    let harness = Harness::builder()
+        .with_june()
+        .seed(|_, fakes| {
+            let june = fakes.june.as_ref().unwrap();
+            *june.state.lock().unwrap() = steno_host::services::JuneState {
+                signed_in: true,
+                signing_in: false,
+                email: Some("nicolai@example.com".to_owned()),
+                name: Some("Nicolai Schmid".to_owned()),
+                needs_sign_in: false,
+                last_synced_at: Some(date("2026-09-29T12:50:00.000Z")),
+                sync_error: Some("June could not be reached: connection refused".to_owned()),
+                voices_revision: 0,
+            };
+            *june.voices.lock().unwrap() = vec![
+                steno_host::services::JuneVoice {
+                    person_id: uuid(0x33),
+                    name: "Nicolai Schmid".to_owned(),
+                    is_me: true,
+                    consent: Some(steno_bridge::JuneConsentKind::Own),
+                    in_june: true,
+                },
+                steno_host::services::JuneVoice {
+                    person_id: uuid(0x34),
+                    name: "Lena Vogel".to_owned(),
+                    is_me: false,
+                    consent: None,
+                    in_june: false,
+                },
+            ];
+        })
+        .build();
+    assert_parity(
+        "settings.june.signedIn",
+        &harness.snapshot(BridgeTopic::SettingsJune),
+        &[],
+    );
+}
+
+/// Without June in the services the topic is never built, so the page
+/// shows local mode alone (the Swift host's case).
+#[test]
+fn no_june_no_settings_june() {
+    let harness = Harness::builder().build();
+    assert_eq!(harness.host.snapshot(BridgeTopic::SettingsJune), None);
+}
+
 const RETENTION_SENTENCE: &str = "Each recording is deleted 30 days after it was processed and exported. Transcripts, summaries and exports are never deleted by this rule. Change this any time in Settings > Recording.";
 
 #[test]

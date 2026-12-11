@@ -481,3 +481,74 @@ pub struct PhoneSettingsSnapshot {
 impl Snapshot for PhoneSettingsSnapshot {
     const TOPIC: BridgeTopic = BridgeTopic::SettingsPhone;
 }
+
+// settings.june
+
+/// The signed-in June account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JuneAccount {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One person with a voice, and whether June may keep their profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuneVoiceProfile {
+    #[serde(rename = "personID", with = "uuid_text")]
+    pub person_id: Uuid,
+    pub name: String,
+    /// The person is the user.
+    pub is_me: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<crate::commands::JuneConsentKind>,
+    /// June holds this profile.
+    pub in_june: bool,
+}
+
+/// The statements a consent confirms, and their version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuneConsentStatements {
+    pub version: String,
+    /// For the user's own voice.
+    pub own: String,
+    /// For someone else's.
+    pub confirmed: String,
+}
+
+/// June mode: signed out (local mode), signing in, or signed in with the
+/// sync's state and the voice profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JuneSettingsSnapshot {
+    pub subtitle: String,
+    pub signed_in: bool,
+    /// The browser is open on the sign-in page.
+    pub signing_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<JuneAccount>,
+    /// Signed in, but June no longer accepts the sign-in.
+    pub needs_sign_in: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "iso_time_opt"
+    )]
+    pub last_synced_at: Option<DateTime<Utc>>,
+    /// Why the last sync did not go through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_error: Option<String>,
+    pub profiles: Vec<JuneVoiceProfile>,
+    pub statements: JuneConsentStatements,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_details: Option<String>,
+}
+
+impl Snapshot for JuneSettingsSnapshot {
+    const TOPIC: BridgeTopic = BridgeTopic::SettingsJune;
+}

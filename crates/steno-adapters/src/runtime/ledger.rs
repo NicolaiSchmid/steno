@@ -157,6 +157,7 @@ impl DeliveryLedger {
             files: self.files.values().cloned().collect(),
             renderer_version,
             warnings: self.warnings.clone(),
+            remote: None,
         }
     }
 

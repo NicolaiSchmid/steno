@@ -55,6 +55,9 @@ exceptions = [
   { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
   { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
   { crate = "symphonia-utils-xiph", allow = ["MPL-2.0"] },
+  # The Convex client's persistent collections (`steno-june`).
+  { crate = "imbl", allow = ["MPL-2.0"] },
+  { crate = "imbl-sized-chunks", allow = ["MPL-2.0"] },
 ]
 
 [licenses.private]

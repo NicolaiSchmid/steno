@@ -163,6 +163,7 @@ mod tests {
             files: Vec::new(),
             renderer_version: 1,
             warnings: vec!["one".to_owned(), "two".to_owned()],
+            remote: None,
         };
         let folder = std::path::Path::new("vault").join("Meetings/x");
         assert_eq!(

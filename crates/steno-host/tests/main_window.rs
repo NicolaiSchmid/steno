@@ -706,6 +706,7 @@ fn reveal_layout_and_the_recorder_messages_reach_their_services() {
                 files: Vec::new(),
                 renderer_version: 1,
                 warnings: Vec::new(),
+                remote: None,
             }),
         })
         .unwrap();
@@ -1746,6 +1747,7 @@ fn an_export_line_shows_the_warnings_of_the_receipt_it_delivered() {
             files: Vec::new(),
             renderer_version: 1,
             warnings: vec![NO_AUDIO.to_owned()],
+            remote: None,
         }),
     };
     assert_eq!(

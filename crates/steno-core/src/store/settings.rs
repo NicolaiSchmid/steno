@@ -277,9 +277,18 @@ mod tests {
                 task_tag: None,
                 extra: serde_json::Map::new(),
             }),
+            june: Some(crate::model::JuneSettings {
+                convex_url: "https://june.example".to_owned(),
+                client_id: "client_test".to_owned(),
+                extra: serde_json::Map::new(),
+            }),
             ..Settings::default()
         };
-        let serialized: Vec<String> = object(&settings).unwrap().keys().cloned().collect();
+        // Sorted here: with `serde_json/preserve_order`, which the Convex
+        // client turns on for every crate built with `steno-june`, the map
+        // keeps the struct's order.
+        let mut serialized: Vec<String> = object(&settings).unwrap().keys().cloned().collect();
+        serialized.sort_unstable();
         let mut known = known_keys().to_vec();
         known.sort_unstable();
         assert_eq!(known, serialized);

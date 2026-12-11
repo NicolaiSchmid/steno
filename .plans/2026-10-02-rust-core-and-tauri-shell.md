@@ -92,7 +92,11 @@ for the Rust side.
      Bonjour, serves connections only on the computer's LAN addresses and loopback,
      speaks TLS 1.3 with the self-signed certificate the phone pins, and receives
      pairing requests and the paired phone's recordings; it opens no outbound
-     connection.
+     connection;
+   - June mode (`steno-june`), added by `.plans/2026-12-11-june-sync.md`, only
+     after a sign-in: WorkOS's token endpoint, June's Convex deployment (text
+     and consented voice profiles, never audio), and the sign-in's loopback
+     listener.
 
    The speech sidecar gets its samples on stdin and answers on stdout, never through a
    socket, and opens no connection (WP4c); the diarizer's lanes reach it the same way.

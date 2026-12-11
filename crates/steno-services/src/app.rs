@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{FixedOffset, Local, Offset as _};
-use steno_adapters::DeliveryCoordinator;
 use steno_audio::{CaptureSession, SymphoniaAudioCodec};
 use steno_core::{
     DatabaseLock, DatabaseLockError, MeetingEvent, SecretKey, SecretStore, StenoPaths, Store,
@@ -150,6 +149,8 @@ pub struct App {
     /// The update schedule, when the shell passed an update source.
     pub updates: Option<Arc<UpdateSchedule>>,
     pub handover: Option<Arc<ListenerHandover>>,
+    /// June mode; started by [`App::launch`] when the settings say so.
+    pub june: Arc<steno_june::JuneSync>,
     /// The handover while the Swift import is pending: its listener comes
     /// once the import's gate opens.
     pub gated_handover: Option<Arc<GatedHandover>>,
@@ -253,6 +254,20 @@ pub fn pipeline_dependencies(
     events: &MeetingEventBus,
     runtime: &tokio::runtime::Handle,
 ) -> Result<BuiltPipeline, BuildError> {
+    pipeline_dependencies_with(store, engines, secrets, codex, events, runtime, None)
+}
+
+/// [`pipeline_dependencies`] whose deliveries also reach June while June
+/// mode runs (`june`).
+pub fn pipeline_dependencies_with(
+    store: &Arc<Store>,
+    engines: &SpeechEngines,
+    secrets: &GraphSecrets,
+    codex: &Arc<CodexCredentialStore>,
+    events: &MeetingEventBus,
+    runtime: &tokio::runtime::Handle,
+    june: Option<&Arc<steno_june::JuneSync>>,
+) -> Result<BuiltPipeline, BuildError> {
     let settings = store.settings()?;
     let api_key = api_key(secrets.secrets.as_ref(), runtime).unwrap_or_else(|warning| {
         let kept = secrets.kept.kept_api_key();
@@ -281,7 +296,7 @@ pub fn pipeline_dependencies(
         speech_engine.engine().clone(),
         engines.diarizer(),
         Arc::new(steno_pipeline::StoreSpeakerMemory::new(store.clone())),
-        Arc::new(DeliveryCoordinator::new(store.clone())),
+        Arc::new(crate::june::delivery_coordinator(store, june)),
         store.clone(),
         events.clone(),
     )
@@ -309,16 +324,28 @@ fn make_dependencies(
     codex: &Arc<CodexCredentialStore>,
     events: &MeetingEventBus,
     runtime: &tokio::runtime::Handle,
+    june: &Arc<steno_june::JuneSync>,
 ) -> MakeDependencies {
-    let (store, engines, secrets, codex, events, runtime) = (
+    let (store, engines, secrets, codex, events, runtime, june) = (
         store.clone(),
         engines.clone(),
         secrets.clone(),
         codex.clone(),
         events.clone(),
         runtime.clone(),
+        june.clone(),
     );
-    Arc::new(move || pipeline_dependencies(&store, &engines, &secrets, &codex, &events, &runtime))
+    Arc::new(move || {
+        pipeline_dependencies_with(
+            &store,
+            &engines,
+            &secrets,
+            &codex,
+            &events,
+            &runtime,
+            Some(&june),
+        )
+    })
 }
 
 /// The phone intake over whichever pipeline is current when a recording
@@ -597,7 +624,19 @@ pub fn build_with_import(
         .key_gate
         .clone()
         .map(|gate| gate as Arc<dyn steno_host::services::WithheldApiKey>);
-    let make = make_dependencies(&store, &engines, &graph_secrets, &codex, &events, &runtime);
+    // June mode, inert in local mode: its destination joins the deliveries
+    // only while signed in, and nothing calls June before `App::launch`
+    // starts it.
+    let june = crate::june::june_sync(&store, &secrets, &paths, &options.version, &runtime);
+    let make = make_dependencies(
+        &store,
+        &engines,
+        &graph_secrets,
+        &codex,
+        &events,
+        &runtime,
+        &june,
+    );
     let pipeline = Arc::new(
         CurrentPipeline::new(make()?, make, runtime.clone()).resuming_when({
             let engines = engines.clone();
@@ -709,12 +748,30 @@ pub fn build_with_import(
         folder_usage: Arc::new(DiskFolderUsage),
         file_system: Arc::new(steno_host::services::RealFileSystem),
         clip_player: clip_player.clone(),
-        opener: options.opener,
+        opener: options.opener.clone(),
         preferences,
         secrets: secrets.clone(),
         swift_import,
         withheld_api_key,
+        june: Some(Arc::new(crate::june::HostJune {
+            sync: june.clone(),
+            store: store.clone(),
+            opener: options.opener.clone(),
+        })),
     };
+    // A meeting the June loop delivered after a failure finishes as a
+    // delivery does: the pipeline's Re-export, which finds June unchanged,
+    // stamps the audio's deferred retention.
+    june.on_redelivered({
+        let (store, pipeline) = (store.clone(), services.pipeline.clone());
+        Arc::new(move |meeting_id| {
+            if crate::june::retention_owed(&store, meeting_id)
+                && let Err(error) = pipeline.redeliver(meeting_id)
+            {
+                tracing::warn!("a meeting June received keeps its audio for now: {error}");
+            }
+        })
+    });
 
     Ok(App {
         paths,
@@ -726,6 +783,7 @@ pub fn build_with_import(
         services,
         updates,
         handover,
+        june,
         gated_handover,
         import_gate: import.map(|import| import.gate),
         recorder,
@@ -1123,6 +1181,8 @@ impl App {
             });
         }
         self.report_update_checks(host);
+        // June mode, when signed in; local mode starts nothing.
+        self.june.start();
 
         // Reloads and the sweep may wait behind another process's write lock,
         // so both tasks run on the blocking pool, one event at a time in the
@@ -1664,7 +1724,8 @@ mod tests {
         let mut meeting = steno_core::testing::sample_data::meeting();
         meeting.state = steno_core::MeetingState::Ready;
         app.store.save_meeting(&meeting).unwrap();
-        let destination = DeliveryCoordinator::destinations_for(&settings).remove(0);
+        let destination =
+            steno_adapters::DeliveryCoordinator::destinations_for(&settings).remove(0);
         app.store
             .save_delivery(&steno_core::Delivery {
                 id: steno_core::Delivery::id_for(meeting.id, destination.id()),

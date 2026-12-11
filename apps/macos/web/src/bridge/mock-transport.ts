@@ -95,6 +95,7 @@ const REPLY_ALIASES: Record<string, readonly string[]> = {
 		"meeting.deleteRecordingNow",
 		"meeting.setKeepAudio",
 		"settings.iphone.pairAgain",
+		"settings.june.signOut",
 	],
 	"reply.chosenPath": [
 		"settings.recording.chooseFolder",
@@ -171,6 +172,9 @@ export const scenarios = [
 	"pairing",
 	"phone-unavailable",
 	"phone-waiting",
+	// June mode (Rust host only)
+	"june-signed-out",
+	"june-signed-in",
 	// Onboarding
 	"onboarding-unknown",
 	"onboarding-waits-for-recording",
@@ -517,6 +521,7 @@ export function applyScenario(
 
 	applySettingsScenario(result, snapshots, scenario);
 	applyOnboardingScenario(result, snapshots, scenario);
+	applyJuneScenario(result, snapshots, scenario);
 
 	// `recording.live`, `meeting.detail.damagedAudio`,
 	// `meeting.detail.keptIncomplete`, `settings.summaries.codex`,
@@ -535,7 +540,27 @@ export function applyScenario(
 	delete result["onboarding.import"];
 	delete result["onboarding.handoff"];
 	delete result["meeting.detail.keyWithheld"];
+	delete result["settings.june.signedIn"];
 	return result;
+}
+
+/**
+ * June mode, which only the Rust host offers: without a `june-*` scenario
+ * the mock is the Swift host and publishes no `settings.june`, so the
+ * pages show local mode alone. `june-signed-out` (the sign-in card, from
+ * `settings.june`) and `june-signed-in` (an account, a sync error and two
+ * voice profiles, from `settings.june.signedIn`).
+ */
+function applyJuneScenario(
+	result: FixtureMap,
+	snapshots: FixtureMap,
+	scenario: string | null,
+) {
+	if (scenario === "june-signed-in" && snapshots["settings.june.signedIn"]) {
+		result["settings.june"] = snapshots["settings.june.signedIn"];
+	} else if (scenario !== "june-signed-out") {
+		delete result["settings.june"];
+	}
 }
 
 /**

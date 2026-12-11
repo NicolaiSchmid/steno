@@ -25,11 +25,12 @@ import Testing
   /// which the Swift app never shows, a summary skipped while the import
   /// withheld the API key, which the Swift app never skips, phone
   /// handover waiting for Try again or Pair again, which the Swift app
-  /// never shows, and onboarding's speech models and vault rows, which the
-  /// Swift app does not have.
+  /// never shows, onboarding's speech models and vault rows, which the
+  /// Swift app does not have, and June mode, which only the Tauri app offers.
   static let rustOnly = [
     "onboarding.import", "meeting.detail.keyWithheld", "settings.iphone.waiting",
-    "onboarding.handoff",
+    "onboarding.handoff", "settings.june", "settings.june.signedIn",
+    "params.settings.june.signIn", "params.settings.june.setConsent",
   ]
 
   static func url(_ name: String) -> URL {

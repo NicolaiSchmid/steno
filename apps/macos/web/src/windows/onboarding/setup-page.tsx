@@ -8,11 +8,12 @@ import {
 import type { ReactNode } from "react";
 import type { BridgeClient } from "@/bridge/client";
 import type { OnboardingSnapshot } from "@/bridge/contract";
-import { send, useBridge } from "@/bridge/hooks";
+import { send, useBridge, useSnapshot } from "@/bridge/hooks";
 import {
 	CodexConsentCard,
 	codexConsent,
 } from "@/components/codex-consent-card";
+import { JuneAccountCard } from "@/components/june-card";
 import {
 	SummariesEndpointForm,
 	type SummariesUpdate,
@@ -61,12 +62,14 @@ function setupCopy(
 }
 
 /**
- * Page 2: the Summaries row (a service and its fields, or the ChatGPT
+ * Page 2: June mode's card first where the host offers it (local mode
+ * stays the default; signing in is optional), then the Summaries row (a service and its fields, or the ChatGPT
  * consent card) and the Obsidian vault row, both optional. A saved row
  * collapses to its line; both rows handled finishes the window from the host.
  */
 export function SetupPage({ onboarding }: { onboarding: OnboardingSnapshot }) {
 	const client = useBridge();
+	const june = useSnapshot("settings.june");
 	return (
 		<OnboardingPage
 			footer={
@@ -92,6 +95,7 @@ export function SetupPage({ onboarding }: { onboarding: OnboardingSnapshot }) {
 			testId="onboarding-setup"
 			title={SETUP_TITLE}
 		>
+			{june ? <JuneAccountCard june={june} /> : null}
 			{onboarding.setup.map((row) => (
 				<SetupRow key={row.kind} row={row}>
 					{row.kind === "summaries" ? (

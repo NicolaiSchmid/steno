@@ -1,5 +1,6 @@
-//! The `steno` command line tool: `record`, `process`, `export`, `deliver`
-//! and the developer tools under `steno dev`. Exits 0 on success, 1 on a
+//! The `steno` command line tool: `record`, `process`, `export`, `deliver`,
+//! June mode's sync under `steno june` and the developer tools under
+//! `steno dev`. Exits 0 on success, 1 on a
 //! usage error, 2 on a runtime failure.
 
 mod commands;
@@ -36,6 +37,7 @@ fn main() {
             Command::Process(command) => command.run().await,
             Command::Export(command) => command.run(),
             Command::Deliver(command) => command.run().await,
+            Command::June(command) => command.run().await,
             Command::Dev(command) => command.run().await,
         }
     });
