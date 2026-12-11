@@ -844,10 +844,11 @@ impl Link {
             };
             self.record(&outcome);
             if matches!(outcome, Err(CallError::Unauthenticated)) {
-                // The token source already tried a refresh; nothing to do
-                // until the user signs in again.
+                // Settings asks for a sign-in, but the loop keeps trying
+                // on its backoff with a new connection: a refused token
+                // cannot always be told from an unstable connection, and
+                // a refresh that works later recovers on its own.
                 self.disconnect();
-                return;
             }
             let wait = backoff.fail();
             tokio::select! {

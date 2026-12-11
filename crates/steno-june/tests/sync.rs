@@ -644,7 +644,7 @@ async fn the_loop_follows_changes_and_stops() {
 
 /// A sign-in June stopped accepting ends the loop and asks for a sign-in.
 #[tokio::test]
-async fn an_unauthenticated_answer_stops_the_loop_and_asks_to_sign_in() {
+async fn an_unauthenticated_answer_asks_to_sign_in_and_the_loop_recovers() {
     struct FakeConnect(FakeJune);
     #[async_trait::async_trait]
     impl Connect for FakeConnect {
@@ -656,24 +656,25 @@ async fn an_unauthenticated_answer_stops_the_loop_and_asks_to_sign_in() {
     harness.link.disconnect();
     harness.june.sign_out();
     let destination = Arc::new(JuneDestination::new(harness.link.clone()));
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        harness.link.clone().run(
-            Arc::new(FakeConnect(harness.june.clone())),
-            DeviceInfo {
-                name: "Mac".to_owned(),
-                platform: "macos".to_owned(),
-                app_version: "0".to_owned(),
-            },
-            destination,
-            Arc::new(Notify::new()),
-        ),
-    )
-    .await
-    .unwrap();
-    let status = harness.link.status();
-    assert!(status.needs_sign_in);
-    assert!(!status.connected);
+    let stop = Arc::new(Notify::new());
+    let task = tokio::spawn(harness.link.clone().run(
+        Arc::new(FakeConnect(harness.june.clone())),
+        DeviceInfo {
+            name: "Mac".to_owned(),
+            platform: "macos".to_owned(),
+            app_version: "0".to_owned(),
+        },
+        destination,
+        stop.clone(),
+    ));
+    wait_for(|| harness.link.status().needs_sign_in).await;
+    assert!(!harness.link.status().connected);
+    assert!(!task.is_finished(), "the loop waits and tries again");
+    stop.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 async fn wait_for(mut done: impl FnMut() -> bool) {
