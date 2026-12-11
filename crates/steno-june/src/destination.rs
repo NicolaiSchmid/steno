@@ -112,7 +112,14 @@ impl Destination for JuneDestination {
         {
             return Ok(previous.clone());
         }
-        let answer = self.put(&wire.value).await?;
+        let answer = {
+            let _uploading = self.link.uploading(id);
+            self.put(&wire.value).await?
+        };
+        if self.link.state.read(|state| state.is_deleted(id)) {
+            // Deleted while it uploaded; the deletion goes next.
+            return Err(Box::new(DestinationError::Deleted));
+        }
         if answer.status == PutStatus::Deleted {
             self.link.meeting_deleted_in_june(id);
             return Err(Box::new(DestinationError::DeletedInJune));

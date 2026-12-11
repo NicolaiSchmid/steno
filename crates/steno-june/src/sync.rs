@@ -70,6 +70,10 @@ pub struct JuneSync {
     runtime: tokio::runtime::Handle,
     running: Mutex<Option<Running>>,
     sign_in: Mutex<Option<Arc<Notify>>>,
+    /// Moves on every sign-out; a sign-in started before it does not finish.
+    /// Held while a sign-in finishes or a sign-out runs, so the two never
+    /// interleave.
+    lifecycle: tokio::sync::Mutex<u64>,
     /// Builds the token endpoint for a deployment's client; replaced in
     /// tests.
     token_endpoint: Box<MakeTokenEndpoint>,
@@ -118,6 +122,7 @@ impl JuneSync {
             runtime,
             running: Mutex::new(None),
             sign_in: Mutex::new(None),
+            lifecycle: tokio::sync::Mutex::new(0),
             token_endpoint: Box::new(|endpoints| {
                 Ok(Arc::new(WorkosTokenEndpoint::new(endpoints.clone())?)
                     as Arc<dyn TokenEndpoint>)
@@ -158,6 +163,7 @@ impl JuneSync {
             runtime,
             running: Mutex::new(None),
             sign_in: Mutex::new(None),
+            lifecycle: tokio::sync::Mutex::new(0),
             token_endpoint: Box::new(move |_| Ok(token_endpoint.clone())),
             connector: Box::new(move |_, _, _| connect.clone()),
         })
@@ -265,6 +271,7 @@ impl JuneSync {
         open: &(dyn Fn(&str) + Send + Sync),
         cancel: &Notify,
     ) -> Result<Account, AuthError> {
+        let generation = *self.lifecycle.lock().await;
         let pkce = Pkce::new();
         let loopback = Loopback::bind(&endpoints.redirect_ports).await?;
         let redirect_uri = loopback.redirect_uri();
@@ -281,11 +288,27 @@ impl JuneSync {
         let tokens = endpoint
             .exchange_code(&code, &pkce.verifier, &redirect_uri)
             .await?;
-        self.finish_sign_in(endpoints, endpoint, &tokens).await
+        let lifecycle = self.lifecycle.lock().await;
+        if *lifecycle != generation {
+            // Signed out while the browser was open: this sign-in is void.
+            return Err(AuthError::Cancelled);
+        }
+        self.finish(endpoints, endpoint, &tokens).await
     }
 
     /// Stores a sign-in's tokens, saves the mode and starts the loop.
     pub async fn finish_sign_in(
+        &self,
+        endpoints: &JuneEndpoints,
+        endpoint: Arc<dyn TokenEndpoint>,
+        tokens: &crate::auth::Tokens,
+    ) -> Result<Account, AuthError> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.finish(endpoints, endpoint, tokens).await
+    }
+
+    /// [`JuneSync::finish_sign_in`] under the lifecycle lock.
+    async fn finish(
         &self,
         endpoints: &JuneEndpoints,
         endpoint: Arc<dyn TokenEndpoint>,
@@ -357,6 +380,10 @@ impl JuneSync {
     /// bookkeeping go, the settings return to local mode. Every meeting
     /// and voice on this computer stays.
     pub async fn sign_out(&self) -> BoundaryResult<()> {
+        // A sign-in waiting for the browser or exchanging its code ends here.
+        let mut lifecycle = self.lifecycle.lock().await;
+        *lifecycle += 1;
+        self.cancel_sign_in();
         let session = self
             .running()
             .as_ref()

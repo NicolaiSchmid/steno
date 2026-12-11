@@ -105,6 +105,27 @@ pub struct Link {
     /// Open until sign-out: every call the destination makes holds a read
     /// guard, so [`Link::close`] waits for the calls under way.
     calls: tokio::sync::RwLock<bool>,
+    /// Meetings whose `putMeeting` is under way: their deletion waits, so
+    /// it cannot reach June before the upload and leave the upload behind.
+    uploading: Mutex<std::collections::BTreeSet<Uuid>>,
+}
+
+/// Marks a meeting as uploading while it lives.
+pub(crate) struct Uploading<'a> {
+    link: &'a Link,
+    meeting_id: Uuid,
+}
+
+impl Drop for Uploading<'_> {
+    fn drop(&mut self) {
+        self.link
+            .uploading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.meeting_id);
+        // A deletion that waited for this upload goes now.
+        self.link.poke();
+    }
 }
 
 impl Link {
@@ -133,6 +154,7 @@ impl Link {
             status: Mutex::new(SyncStatus::default()),
             now,
             calls: tokio::sync::RwLock::new(true),
+            uploading: Mutex::new(std::collections::BTreeSet::new()),
         })
     }
 
@@ -184,6 +206,18 @@ impl Link {
     pub(crate) async fn call_permit(&self) -> Option<tokio::sync::RwLockReadGuard<'_, bool>> {
         let permit = self.calls.read().await;
         (*permit).then_some(permit)
+    }
+
+    /// Marks `meeting_id` as uploading until the guard drops.
+    pub(crate) fn uploading(&self, meeting_id: Uuid) -> Uploading<'_> {
+        self.uploading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(meeting_id);
+        Uploading {
+            link: self,
+            meeting_id,
+        }
     }
 
     /// Drops the connection: sign-out.
@@ -371,7 +405,12 @@ impl Link {
             return Ok(());
         }
         let api = self.api()?;
-        for id in meetings {
+        let uploading = self
+            .uploading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        for id in meetings.into_iter().filter(|id| !uploading.contains(id)) {
             match api.delete_meeting(id).await? {
                 DeleteStatus::Deleted | DeleteStatus::Unknown => {
                     self.state.update(|state| state.deleted_here.remove(&id));

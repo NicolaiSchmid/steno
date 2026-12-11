@@ -885,3 +885,26 @@ async fn a_file_that_resists_is_removed_later_before_the_acknowledgement() {
     );
     assert!(harness.link.sync_state().leftover_files.is_empty());
 }
+
+/// A meeting deleted while its first upload runs: the deletion waits for
+/// the upload, then removes what it created.
+#[tokio::test]
+async fn a_deletion_during_the_upload_follows_it() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    let link = harness.link.clone();
+    let id = meeting.id;
+    harness.june.before_answer(move |path, _| {
+        if path == paths::PUT_MEETING {
+            link.meeting_deleted_here(id);
+        }
+    });
+    let delivered = harness.deliver(meeting.id).await;
+    assert_eq!(
+        status(&delivered),
+        format!("failed: {}", DestinationError::Deleted)
+    );
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.june.is_tombstone(&id_string(meeting.id)));
+}
