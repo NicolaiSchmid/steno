@@ -1023,3 +1023,56 @@ async fn june_refuses_more_than_500_ids_in_one_acknowledgement() {
         Err(CallError::Refused("too_many_ids".to_owned()))
     );
 }
+
+/// A profile June refuses does not hold up the meetings of the pass.
+#[tokio::test]
+async fn a_refused_profile_does_not_hold_up_the_meetings() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    let meeting = harness.meeting(1);
+    harness
+        .store
+        .save_delivery(&Delivery {
+            id: Delivery::id_for(meeting.id, DESTINATION_ID),
+            meeting_id: meeting.id,
+            destination_id: DESTINATION_ID.to_owned(),
+            status: DeliveryStatus::Pending,
+            last_attempt_at: None,
+            receipt: None,
+        })
+        .unwrap();
+    harness
+        .june
+        .fail_next([CallError::Refused("feature_hidden".to_owned())]);
+    let outcome = harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await;
+    assert_eq!(
+        outcome,
+        Err(CallError::Refused("feature_hidden".to_owned()))
+    );
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
+}
+
+/// A delivery that waited while its meeting was deleted sends nothing.
+#[tokio::test]
+async fn a_delivery_of_a_meeting_deleted_meanwhile_sends_nothing() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    let export = harness.store.export(meeting.id).unwrap();
+    harness.store.delete_meeting(meeting.id).unwrap();
+    let refused = harness
+        .destination
+        .deliver(&export, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), DestinationError::Deleted.to_string());
+    assert_eq!(
+        harness.june.calls_to(paths::PUT_MEETING),
+        [] as [steno_june::testing::Call; 0]
+    );
+}

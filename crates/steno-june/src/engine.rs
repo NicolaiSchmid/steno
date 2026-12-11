@@ -524,6 +524,7 @@ impl Link {
             return Ok(());
         }
         let api = self.api()?;
+        let mut refused = None;
         for (profile, hash) in due {
             // The consent as it is now: one withdrawn while an earlier
             // profile was uploading is not sent.
@@ -537,7 +538,21 @@ impl Link {
             if !consented {
                 continue;
             }
-            let answer = api.put_profile(&profile).await?;
+            let answer = match api.put_profile(&profile).await {
+                Ok(answer) => answer,
+                // June cannot be reached or the sign-in is gone: the pass
+                // stops here.
+                Err(error) if error.is_transient() || error == CallError::Unauthenticated => {
+                    return Err(error);
+                }
+                // One profile June refuses does not hold up the others,
+                // nor the pass's meetings; it is tried again next pass.
+                Err(error) => {
+                    tracing::warn!("June refused a voice profile: {error}");
+                    refused.get_or_insert(error);
+                    continue;
+                }
+            };
             if answer.status == PutStatus::Deleted {
                 // June keeps a tombstone for this person and refuses the
                 // profile: the consent goes, the voice stays here. A
@@ -561,7 +576,7 @@ impl Link {
                 });
             }
         }
-        Ok(())
+        refused.map_or(Ok(()), Err)
     }
 
     /// Brings a profile June has in a newer revision to this computer: the
@@ -719,8 +734,15 @@ impl Link {
     ) -> Result<(), CallError> {
         self.send_deletions().await?;
         self.finish_deletions_in_june().await?;
-        self.push_profiles().await?;
-        self.redeliver(destination, retry_after).await
+        // A profile June refuses is reported after the meetings went.
+        let profiles = match self.push_profiles().await {
+            Err(error) if error.is_transient() || error == CallError::Unauthenticated => {
+                return Err(error);
+            }
+            other => other,
+        };
+        self.redeliver(destination, retry_after).await?;
+        profiles
     }
 
     /// One pass outside the loop, for `steno june sync`: registers the

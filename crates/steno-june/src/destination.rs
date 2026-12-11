@@ -140,8 +140,17 @@ impl Destination for JuneDestination {
         previous: Option<&DeliveryReceipt>,
     ) -> BoundaryResult<DeliveryReceipt> {
         let _delivering = self.link.delivery_lock(meeting.meeting.id).await;
-        let fresh = self.link.local.export(meeting.meeting.id).await?;
-        self.deliver_locked(fresh.as_ref().unwrap_or(meeting), previous)
-            .await
+        // `None`: deleted meanwhile, or no longer ready. Never the stale
+        // snapshot: a deletion confirmed in June must not be undone.
+        let Some(fresh) = self.link.local.export(meeting.meeting.id).await? else {
+            return Err(Box::new(
+                if meeting.meeting.state.kind() == MeetingStateKind::Ready {
+                    DestinationError::Deleted
+                } else {
+                    DestinationError::NotReady
+                },
+            ));
+        };
+        self.deliver_locked(&fresh, previous).await
     }
 }
