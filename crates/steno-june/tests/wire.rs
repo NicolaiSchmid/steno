@@ -84,6 +84,17 @@ fn ids_are_lowercase_everywhere_in_the_meeting() {
     assert_eq!(uppercase_id, None);
 }
 
+#[test]
+fn text_that_reads_like_a_uuid_is_left_alone() {
+    let mut export = export();
+    export.meeting.title = "516EADE8-40E5-4434-8AAF-9214A21A604E".to_owned();
+    let wire = wire_meeting(&export).unwrap();
+    assert_eq!(
+        wire.value["meeting"]["title"],
+        "516EADE8-40E5-4434-8AAF-9214A21A604E"
+    );
+}
+
 /// The first string that is a UUID with an uppercase letter.
 fn regex_free_uppercase_uuid(value: &Value) -> Option<String> {
     match value {

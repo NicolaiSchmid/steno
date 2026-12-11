@@ -837,3 +837,51 @@ async fn a_sync_as_another_account_forgets_the_previous_account_s_consents() {
         [] as [steno_june::testing::Call; 0]
     );
 }
+
+/// A recording another program holds is removed on a later pass, and the
+/// deletion is acknowledged only then.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_resists_is_removed_later_before_the_acknowledgement() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    let recording = harness.recording(&meeting);
+    // A folder whose entries cannot be removed holds the recording.
+    let folder = recording.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(folder.join("probe"), b"").is_ok() {
+        // Root ignores the mode: nothing resists, nothing to test.
+        return;
+    }
+
+    harness.june.delete_meeting_in_june(&id_string(meeting.id));
+    harness
+        .link
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
+    assert_eq!(harness.store.meeting(meeting.id).unwrap(), None);
+    assert!(recording.exists(), "the folder resisted");
+    assert!(
+        !harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert!(!recording.exists());
+    assert!(
+        harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+    assert!(harness.link.sync_state().leftover_files.is_empty());
+}

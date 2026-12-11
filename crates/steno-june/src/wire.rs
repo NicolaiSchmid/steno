@@ -11,8 +11,8 @@
 //!   elsewhere.
 //!
 //! Embeddings have no serde form, so they are never in a meeting. Every
-//! UUID in the meeting is written lowercase, the form the API names ids
-//! in, so a speaker's suggested person id matches the profile's.
+//! id field in the meeting is written lowercase, the form the API names
+//! ids in, so a speaker's suggested person id matches the profile's.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -89,18 +89,36 @@ pub fn wire_meeting(export: &MeetingExport) -> Result<WireMeeting, WireError> {
     })
 }
 
+/// Lowercases the UUIDs in id fields: `id` and every key ending in `ID`
+/// (`meetingID`, `personID`, `assigneePersonID`, …), and the lists under a
+/// key ending in `IDs`. Text a user wrote is never touched, even when it
+/// reads like a UUID.
 fn lowercase_ids(value: &mut Value) {
     match value {
-        Value::String(text) => {
-            if text.len() == 36
-                && let Some(id) = steno_core::json::parse_uuid(text)
-            {
-                *text = id_string(id);
+        Value::Array(items) => items.iter_mut().for_each(lowercase_ids),
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                if key == "id" || key.ends_with("ID") {
+                    lowercase_id(item);
+                } else if key.ends_with("IDs")
+                    && let Value::Array(ids) = item
+                {
+                    ids.iter_mut().for_each(lowercase_id);
+                } else {
+                    lowercase_ids(item);
+                }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(lowercase_ids),
-        Value::Object(map) => map.values_mut().for_each(lowercase_ids),
         _ => {}
+    }
+}
+
+fn lowercase_id(value: &mut Value) {
+    if let Value::String(text) = value
+        && text.len() == 36
+        && let Some(id) = steno_core::json::parse_uuid(text)
+    {
+        *text = id_string(id);
     }
 }
 

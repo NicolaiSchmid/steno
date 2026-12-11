@@ -49,6 +49,10 @@ pub struct SyncState {
     /// the deletion came) or not yet acknowledged.
     #[serde(default)]
     pub deleted_in_june: BTreeSet<Uuid>,
+    /// Files of meetings June deleted that could not be removed yet; the
+    /// deletion is acknowledged once they are gone.
+    #[serde(default)]
+    pub leftover_files: BTreeMap<Uuid, Vec<PathBuf>>,
     /// Profiles whose consent was withdrawn here, until `deleteProfile`
     /// went through.
     #[serde(default)]
@@ -68,6 +72,7 @@ impl SyncState {
             account: None,
             deleted_here: BTreeSet::new(),
             deleted_in_june: BTreeSet::new(),
+            leftover_files: BTreeMap::new(),
             profiles_deleted_here: BTreeSet::new(),
             profiles_deleted_in_june: BTreeSet::new(),
             profiles: BTreeMap::new(),

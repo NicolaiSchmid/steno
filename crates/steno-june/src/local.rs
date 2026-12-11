@@ -17,9 +17,11 @@ use uuid::Uuid;
 pub const DESTINATION_ID: &str = "june";
 
 /// What a local delete did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalDelete {
-    Deleted,
+    /// The rows went; `leftovers` are the files that could not be removed
+    /// (a file another program holds open), tried again later.
+    Deleted { leftovers: Vec<PathBuf> },
     /// No such meeting here.
     Absent,
     /// Recording or processing: tried again later.
@@ -32,6 +34,9 @@ pub trait LocalLibrary: Send + Sync {
     /// Removes the meeting's rows, its audio and its transcript. A note it
     /// was exported to in the user's vault stays: the vault is the user's.
     async fn delete_meeting(&self, id: Uuid) -> BoundaryResult<LocalDelete>;
+
+    /// Removes `paths`; returns the ones still there.
+    async fn remove_files(&self, paths: Vec<PathBuf>) -> Vec<PathBuf>;
 
     async fn persons(&self) -> BoundaryResult<Vec<Person>>;
 
@@ -104,15 +109,23 @@ impl LocalLibrary for StoreLibrary {
         match outcome {
             None => Ok(LocalDelete::Absent),
             Some(Err(())) => Ok(LocalDelete::Busy),
-            Some(Ok(paths)) => {
-                for path in &paths {
-                    if let Err(error) = remove(path) {
-                        tracing::warn!("a deleted meeting's file stayed: {error}");
-                    }
-                }
-                Ok(LocalDelete::Deleted)
-            }
+            Some(Ok(paths)) => Ok(LocalDelete::Deleted {
+                leftovers: self.remove_files(paths).await,
+            }),
         }
+    }
+
+    async fn remove_files(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        paths
+            .into_iter()
+            .filter(|path| match remove(path) {
+                Ok(()) => false,
+                Err(error) => {
+                    tracing::warn!("a deleted meeting's file stayed: {error}");
+                    true
+                }
+            })
+            .collect()
     }
 
     async fn persons(&self) -> BoundaryResult<Vec<Person>> {

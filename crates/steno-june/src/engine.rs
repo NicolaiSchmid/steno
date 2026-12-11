@@ -287,8 +287,32 @@ impl Link {
         });
         let mut gone = Vec::new();
         for id in meetings {
+            let leftovers = self
+                .state
+                .read(|state| state.leftover_files.get(&id).cloned());
+            if let Some(leftovers) = leftovers {
+                let still = self.local.remove_files(leftovers).await;
+                let done = still.is_empty();
+                self.state.update(|state| {
+                    if done {
+                        state.leftover_files.remove(&id);
+                    } else {
+                        state.leftover_files.insert(id, still);
+                    }
+                });
+                if done {
+                    gone.push(id);
+                }
+                continue;
+            }
             match self.local.delete_meeting(id).await {
-                Ok(LocalDelete::Deleted | LocalDelete::Absent) => gone.push(id),
+                Ok(LocalDelete::Deleted { leftovers }) if !leftovers.is_empty() => {
+                    // Acknowledged once the files are gone too.
+                    self.state.update(|state| {
+                        state.leftover_files.insert(id, leftovers);
+                    });
+                }
+                Ok(LocalDelete::Deleted { .. } | LocalDelete::Absent) => gone.push(id),
                 Ok(LocalDelete::Busy) => {
                     tracing::info!("a meeting June deleted is busy here; deleted later");
                 }
