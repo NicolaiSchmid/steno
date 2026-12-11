@@ -3,7 +3,7 @@ export const site = {
 	url: "https://steno.nicolaischmid.com",
 	title: "Steno · Meeting notes without the bot",
 	description:
-		"Steno records your meetings from your computer's own audio, transcribes them on-device, summarises them with the model you choose, and writes plain Markdown you own. No bot in the call. No cloud account. Audio never leaves the machine.",
+		"Steno records your meetings from your computer's own audio, transcribes them on-device, summarises them with the model you choose, and writes plain Markdown you own. No bot in the call. No cloud account needed. Audio never leaves the machine.",
 	repo: "https://github.com/NicolaiSchmid/steno",
 	fork: "https://github.com/NicolaiSchmid/steno/fork",
 	releases: "https://github.com/NicolaiSchmid/steno/releases",

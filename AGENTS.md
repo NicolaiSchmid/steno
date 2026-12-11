@@ -14,7 +14,7 @@ code; propose changes as a new plan file first.
 
 | Area | Path | Description |
 |------|------|-------------|
-| Rust core | `Cargo.toml`, `crates/` | Cargo workspace that replaces the Swift package at the Mac cutover (plan `.plans/2026-10-02-rust-core-and-tauri-shell.md`): `steno-core` (domain types, store over the Swift schema, settings, traits for the pluggable boundaries), `steno-bridge` (web UI contract), `steno-host` (view models, bridge host), `steno-pipeline` (post-meeting pipeline, intakes), `steno-services` (object graph from the settings), `steno-audio` (capture on Core Audio, PipeWire and WASAPI, echo cancellation, writer, meeting detection), `steno-speech` (VAD, chunker, decoder, ONNX backend, sidecar client, model store), `steno-speech-coreml` (Mac CoreML backend; `unsafe` only in its `coreml` module), `steno-diarize` (speaker diarization), `steno-llm` (LLM client, cleanup and summary passes), `steno-adapters` (destinations, meeting export), `steno-handover` (phone handover server), `steno-macos` (safe wrappers over the Mac framework calls without a safe binding: EventKit's calendar access and events, the keychain's PKCS#12 export, a volume's free space for important use), `steno-cli` (the `steno` binary) |
+| Rust core | `Cargo.toml`, `crates/` | Cargo workspace that replaces the Swift package at the Mac cutover (plan `.plans/2026-10-02-rust-core-and-tauri-shell.md`): `steno-core` (domain types, store over the Swift schema, settings, traits for the pluggable boundaries), `steno-bridge` (web UI contract), `steno-host` (view models, bridge host), `steno-pipeline` (post-meeting pipeline, intakes), `steno-services` (object graph from the settings), `steno-audio` (capture on Core Audio, PipeWire and WASAPI, echo cancellation, writer, meeting detection), `steno-speech` (VAD, chunker, decoder, ONNX backend, sidecar client, model store), `steno-speech-coreml` (Mac CoreML backend; `unsafe` only in its `coreml` module), `steno-diarize` (speaker diarization), `steno-llm` (LLM client, cleanup and summary passes), `steno-adapters` (destinations, meeting export), `steno-handover` (phone handover server), `steno-june` (June mode: sign-in with a June account and the two-way sync over Convex; nothing in the core depends on it), `steno-macos` (safe wrappers over the Mac framework calls without a safe binding: EventKit's calendar access and events, the keychain's PKCS#12 export, a volume's free space for important use), `steno-cli` (the `steno` binary) |
 | Speech sidecar | `crates/steno-speech-sidecar/` | Child process that runs ONNX speech and the ONNX diarizer outside the app, driven by `steno-speech` over stdin and stdout, the only way audio reaches it. Bundled beside the desktop binary by `apps/desktop/scripts/stage-sidecar.sh` |
 | Desktop app | `apps/desktop/` | Tauri 2 shell for macOS, Linux and Windows: windows, tray, floating panels, autostart, updater, installer bundles, smoke and release scripts (`apps/desktop/scripts/`). No logic: it answers the bridge from `steno-host` over `steno-services`, or from the recorded fixtures behind the `fixture-host` feature for UI work without a database. Own README |
 | Swift core | `Package.swift`, `Sources/`, `Tests/` | Swift package, shipping until the Mac cutover: `StenoCore`, `StenoAudio`, `StenoSpeech`, `StenoLLM`, `StenoAdapters`, `StenoHandover`, `StenoBridge` and the `steno` CLI |
@@ -176,7 +176,12 @@ missing local setup, run it. Do not ask first.
     Bonjour, serves connections only on the computer's LAN addresses and
     loopback, over TLS 1.3 with the self-signed certificate the phone pins, and
     receives pairing requests and the paired phone's recordings; it opens no
-    outbound connection.
+    outbound connection;
+  - June mode (`steno-june`, `.plans/2026-12-11-june-sync.md`), only after
+    the user signed in: WorkOS's token endpoint, June's Convex deployment
+    (meetings as text without audio or local paths, voice profiles with
+    recorded consent), and the sign-in's one-shot listener on `127.0.0.1`.
+    Local mode, the default, makes none of these calls.
 
   Audio reaches the speech sidecar, for transcription and diarization
   alike, only over the child's stdin, never a socket, and the sidecar

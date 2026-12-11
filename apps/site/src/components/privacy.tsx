@@ -14,16 +14,25 @@ const rows: Array<[string, string, "local" | "yours"]> = [
 		"The model endpoint you configured, and only there.",
 		"yours",
 	],
-	["Voice embeddings", "A local SQLite database. Never uploaded.", "local"],
+	[
+		"Voice embeddings",
+		"A local SQLite database. Uploaded only in June mode, for the voices you consented to.",
+		"local",
+	],
 	[
 		"Summary and tasks",
-		"Markdown, VTT and JSON on your disk. Steno never syncs.",
+		"Markdown, VTT and JSON on your disk. Steno never syncs in local mode.",
 		"local",
 	],
 	[
 		"Phone recordings",
 		"Your phone to your computer over the local network. TLS, pinned keys.",
 		"local",
+	],
+	[
+		"June mode (opt-in)",
+		"After you sign in with June: the transcript, summary, speaker names and suggestions, and the voice profiles you consented to. Never audio.",
+		"yours",
 	],
 ];
 
@@ -38,8 +47,9 @@ export function Privacy() {
 						title="There is no Steno server."
 					>
 						Every row on the right is a design constraint, not a policy page.
-						Any code path that sends bytes over the network is a destination you
-						configured, or the text-only model client. Audio has no way out.
+						Local mode is the default: any code path that sends bytes over the
+						network is a destination you configured, or the text-only model
+						client. Audio has no way out, in June mode too.
 					</SectionHead>
 					<Checklist
 						items={[
