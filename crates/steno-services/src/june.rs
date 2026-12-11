@@ -11,7 +11,7 @@ use chrono::Utc;
 use steno_adapters::DeliveryCoordinator;
 use steno_bridge::{JuneConsentKind, JuneConsentStatements, JuneSignInMethod};
 use steno_core::protocols::BoundaryResult;
-use steno_core::{SecretStore, StenoPaths, Store};
+use steno_core::{AudioRetention, DeliveryStatus, SecretStore, StenoPaths, Store};
 use steno_host::services::{June, JuneState, JuneVoice, Opener};
 use steno_june::local::StoreLibrary;
 use steno_june::state::{FileStateStore, SharedState};
@@ -72,6 +72,24 @@ pub fn delivery_coordinator(
         }),
         Box::new(Utc::now),
     )
+}
+
+/// Whether a meeting the sync loop just delivered to June still owes its
+/// audio the deferred retention stamp: a finite rule, no expiry yet, and
+/// every delivery done. The stamp is the pipeline's
+/// (`ProcessingPipeline::redeliver`); without this the audio of a meeting
+/// whose first June delivery failed would never expire.
+#[must_use]
+pub fn retention_owed(store: &Store, meeting_id: Uuid) -> bool {
+    let Ok(Some(asset)) = store.asset(meeting_id) else {
+        return false;
+    };
+    asset.retention != AudioRetention::KeepForever
+        && asset.expires_at.is_none()
+        && store.deliveries(meeting_id).is_ok_and(|rows| {
+            rows.iter()
+                .all(|row| row.status == DeliveryStatus::Delivered)
+        })
 }
 
 /// The host's [`June`] over [`JuneSync`].

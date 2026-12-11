@@ -908,3 +908,47 @@ async fn a_deletion_during_the_upload_follows_it() {
     harness.link.send_deletions().await.unwrap();
     assert!(harness.june.is_tombstone(&id_string(meeting.id)));
 }
+
+#[tokio::test]
+async fn a_retried_delivery_tells_the_app_and_receipts_belong_to_one_account() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    harness.link.on_redelivered({
+        let told = told.clone();
+        Arc::new(move |id| told.lock().unwrap().push(id))
+    });
+    harness.link.remember_account(steno_june::Account {
+        user_id: "user_1".to_owned(),
+        email: None,
+        name: None,
+    });
+    harness.june.fail_next(std::iter::repeat_n(
+        CallError::Unreachable("offline".to_owned()),
+        3,
+    ));
+    harness.deliver(meeting.id).await;
+    harness
+        .link
+        .redeliver(&harness.destination, TimeDelta::seconds(-1))
+        .await
+        .unwrap();
+    assert_eq!(*told.lock().unwrap(), [meeting.id]);
+    let row = harness
+        .library
+        .june_delivery(meeting.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.receipt.unwrap().root, format!("{DEPLOYMENT}#user_1"));
+
+    // Another account's receipt does not count: the meeting goes again.
+    harness.link.remember_account(steno_june::Account {
+        user_id: "user_2".to_owned(),
+        email: None,
+        name: None,
+    });
+    let puts = harness.june.calls_to(paths::PUT_MEETING).len();
+    harness.deliver(meeting.id).await;
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), puts + 1);
+}

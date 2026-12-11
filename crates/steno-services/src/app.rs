@@ -759,6 +759,19 @@ pub fn build_with_import(
             opener: options.opener.clone(),
         })),
     };
+    // A meeting the June loop delivered after a failure finishes as a
+    // delivery does: the pipeline's Re-export, which finds June unchanged,
+    // stamps the audio's deferred retention.
+    june.on_redelivered({
+        let (store, pipeline) = (store.clone(), services.pipeline.clone());
+        Arc::new(move |meeting_id| {
+            if crate::june::retention_owed(&store, meeting_id)
+                && let Err(error) = pipeline.redeliver(meeting_id)
+            {
+                tracing::warn!("a meeting June received keeps its audio for now: {error}");
+            }
+        })
+    });
 
     Ok(App {
         paths,

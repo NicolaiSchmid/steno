@@ -92,6 +92,9 @@ impl Default for Backoff {
     }
 }
 
+/// Told the meeting a pass delivered after its delivery failed or waited.
+pub type RedeliveredHook = Arc<dyn Fn(Uuid) + Send + Sync>;
+
 /// One signed-in computer's sync: the API (once connected), the local
 /// library, the remembered state and the status the settings read.
 pub struct Link {
@@ -111,6 +114,10 @@ pub struct Link {
     /// One delivery per meeting at a time, the coordinator's and the
     /// loop's alike, so an older export never lands after a newer one.
     deliveries: Mutex<std::collections::HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    /// Told each meeting a pass delivered after it had failed or waited, so
+    /// the app can finish what a delivery completes (the audio's deferred
+    /// retention).
+    redelivered: Mutex<Option<RedeliveredHook>>,
 }
 
 /// Marks a meeting as uploading while it lives.
@@ -159,6 +166,7 @@ impl Link {
             calls: tokio::sync::RwLock::new(true),
             uploading: Mutex::new(std::collections::BTreeSet::new()),
             deliveries: Mutex::new(std::collections::HashMap::new()),
+            redelivered: Mutex::new(None),
         })
     }
 
@@ -210,6 +218,30 @@ impl Link {
     pub(crate) async fn call_permit(&self) -> Option<tokio::sync::RwLockReadGuard<'_, bool>> {
         let permit = self.calls.read().await;
         (*permit).then_some(permit)
+    }
+
+    /// The `root` of this link's receipts: the deployment and the account,
+    /// so a receipt another account's sign-in left never counts.
+    #[must_use]
+    pub fn receipt_root(&self) -> String {
+        match self.state.read(|state| {
+            state
+                .account
+                .as_ref()
+                .map(|account| account.user_id.clone())
+        }) {
+            Some(user_id) => format!("{}#{user_id}", self.deployment),
+            None => self.deployment.clone(),
+        }
+    }
+
+    /// Calls `hook` with each meeting a pass delivered after its delivery
+    /// had failed or waited.
+    pub fn on_redelivered(&self, hook: RedeliveredHook) {
+        *self
+            .redelivered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(hook);
     }
 
     /// The meeting's delivery lock, held from reading the export to keeping
@@ -680,10 +712,21 @@ impl Link {
             .map_err(local_error)?;
         let mut first_error = None;
         for meeting_id in backlog {
-            if let Some(Err(error)) = self.deliver_one(destination, meeting_id).await?
-                && (error.is_transient() || error == CallError::Unauthenticated)
-            {
-                first_error.get_or_insert(error);
+            match self.deliver_one(destination, meeting_id).await? {
+                Some(Ok(())) => {
+                    let hook = self
+                        .redelivered
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone();
+                    if let Some(hook) = hook {
+                        hook(meeting_id);
+                    }
+                }
+                Some(Err(error)) if error.is_transient() || error == CallError::Unauthenticated => {
+                    first_error.get_or_insert(error);
+                }
+                _ => {}
             }
         }
         first_error.map_or(Ok(()), Err)

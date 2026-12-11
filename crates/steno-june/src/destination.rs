@@ -94,7 +94,7 @@ impl JuneDestination {
         }
         let wire = wire_meeting(meeting).map_err(CallError::from)?;
         if let Some(previous) = previous
-            && previous.root == self.link.deployment
+            && previous.root == self.link.receipt_root()
             && previous
                 .remote
                 .as_ref()
@@ -115,7 +115,7 @@ impl JuneDestination {
             return Err(Box::new(DestinationError::DeletedInJune));
         }
         Ok(receipt(
-            &self.link.deployment,
+            &self.link.receipt_root(),
             id,
             answer.revision,
             wire.content_sha256,

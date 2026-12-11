@@ -16,7 +16,7 @@ use crate::auth::{
 };
 use crate::config::JuneEndpoints;
 use crate::destination::JuneDestination;
-use crate::engine::{Connect, Link, SyncStatus};
+use crate::engine::{Connect, Link, RedeliveredHook, SyncStatus};
 use crate::local::LocalLibrary;
 use crate::loopback::Loopback;
 use crate::session::{Session, TokenSource};
@@ -74,6 +74,7 @@ pub struct JuneSync {
     /// Held while a sign-in finishes or a sign-out runs, so the two never
     /// interleave.
     lifecycle: tokio::sync::Mutex<u64>,
+    redelivered: Mutex<Option<RedeliveredHook>>,
     /// Builds the token endpoint for a deployment's client; replaced in
     /// tests.
     token_endpoint: Box<MakeTokenEndpoint>,
@@ -123,6 +124,7 @@ impl JuneSync {
             running: Mutex::new(None),
             sign_in: Mutex::new(None),
             lifecycle: tokio::sync::Mutex::new(0),
+            redelivered: Mutex::new(None),
             token_endpoint: Box::new(|endpoints| {
                 Ok(Arc::new(WorkosTokenEndpoint::new(endpoints.clone())?)
                     as Arc<dyn TokenEndpoint>)
@@ -164,6 +166,7 @@ impl JuneSync {
             running: Mutex::new(None),
             sign_in: Mutex::new(None),
             lifecycle: tokio::sync::Mutex::new(0),
+            redelivered: Mutex::new(None),
             token_endpoint: Box::new(move |_| Ok(token_endpoint.clone())),
             connector: Box::new(move |_, _, _| connect.clone()),
         })
@@ -204,6 +207,14 @@ impl JuneSync {
             self.state.clone(),
             self.local.clone(),
         );
+        if let Some(hook) = self
+            .redelivered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            link.on_redelivered(hook);
+        }
         let destination = Arc::new(JuneDestination::new(link.clone()));
         let stop = Arc::new(Notify::new());
         let device_id = self.state.read(|state| state.device_id);
@@ -362,6 +373,15 @@ impl JuneSync {
         }
         self.start();
         Ok(account)
+    }
+
+    /// Calls `hook` with each meeting the loop delivered after its June
+    /// delivery had failed or waited (see [`Link::on_redelivered`]).
+    pub fn on_redelivered(&self, hook: RedeliveredHook) {
+        *self
+            .redelivered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(hook);
     }
 
     /// Cancels a sign-in waiting for the browser.
