@@ -78,6 +78,20 @@ impl StoreLibrary {
     }
 }
 
+/// Removes `paths`; returns the ones still there.
+fn remove_all(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .filter(|path| match remove(path) {
+            Ok(()) => false,
+            Err(error) => {
+                tracing::warn!("a deleted meeting's file stayed: {error}");
+                true
+            }
+        })
+        .collect()
+}
+
 /// Removes a file, or a folder with everything in it; a missing one is
 /// fine.
 fn remove(path: &PathBuf) -> std::io::Result<()> {
@@ -95,37 +109,25 @@ fn remove(path: &PathBuf) -> std::io::Result<()> {
 #[async_trait::async_trait]
 impl LocalLibrary for StoreLibrary {
     async fn delete_meeting(&self, id: Uuid) -> BoundaryResult<LocalDelete> {
-        let outcome = self
+        // The rows and the files in one blocking step: a sync loop stopped
+        // meanwhile cannot leave the rows gone and the audio on disk.
+        Ok(self
             .store
             .writing(move |store| match store.meeting(id)? {
-                None => Ok(None),
+                None => Ok(LocalDelete::Absent),
                 Some(_) => match store.delete_meeting(id) {
-                    Ok(deleted) => Ok(Some(Ok(deleted.files_to_remove(id)))),
-                    Err(StoreError::MeetingBusy(..)) => Ok(Some(Err(()))),
+                    Ok(deleted) => Ok(LocalDelete::Deleted {
+                        leftovers: remove_all(deleted.files_to_remove(id)),
+                    }),
+                    Err(StoreError::MeetingBusy(..)) => Ok(LocalDelete::Busy),
                     Err(error) => Err(error),
                 },
             })
-            .await?;
-        match outcome {
-            None => Ok(LocalDelete::Absent),
-            Some(Err(())) => Ok(LocalDelete::Busy),
-            Some(Ok(paths)) => Ok(LocalDelete::Deleted {
-                leftovers: self.remove_files(paths).await,
-            }),
-        }
+            .await?)
     }
 
     async fn remove_files(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
-        paths
-            .into_iter()
-            .filter(|path| match remove(path) {
-                Ok(()) => false,
-                Err(error) => {
-                    tracing::warn!("a deleted meeting's file stayed: {error}");
-                    true
-                }
-            })
-            .collect()
+        remove_all(paths)
     }
 
     async fn persons(&self) -> BoundaryResult<Vec<Person>> {
