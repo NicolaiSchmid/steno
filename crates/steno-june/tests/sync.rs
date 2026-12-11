@@ -1,0 +1,683 @@
+//! The sync state machine against `FakeJune`, the Steno sync API in
+//! memory, over a real store: upload, the four `putMeeting` answers, the
+//! retries, deletions in both directions with their acknowledgements, and
+//! voice profiles behind consent. No network.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use steno_core::testing::sample_data;
+use steno_core::{
+    AudioAsset, AudioFormat, AudioLane, AudioRetention, Delivery, DeliveryStatus, Destination as _,
+    Meeting, MeetingState, Person, Store, derived_uuid,
+};
+use steno_june::destination::{DestinationError, RetryPolicy};
+use steno_june::engine::{Connect, FAILED_ROW_RETRY, Link};
+use steno_june::local::{DESTINATION_ID, LocalLibrary, StoreLibrary};
+use steno_june::state::{MemoryStateStore, SharedState};
+use steno_june::testing::FakeJune;
+use steno_june::transport::{CallError, DeviceInfo, JuneApi, paths};
+use steno_june::wire::{Changes, ConsentKind, id_string};
+use steno_june::{JuneDestination, wire};
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+const DEPLOYMENT: &str = "https://june.test";
+
+struct Harness {
+    store: Arc<Store>,
+    june: FakeJune,
+    link: Arc<Link>,
+    destination: JuneDestination,
+    library: Arc<StoreLibrary>,
+    folder: tempfile::TempDir,
+}
+
+fn now() -> DateTime<Utc> {
+    DateTime::from_timestamp(1_765_400_000, 0).unwrap()
+}
+
+fn harness() -> Harness {
+    let store = Arc::new(Store::in_memory().unwrap());
+    let june = FakeJune::new();
+    let state = Arc::new(SharedState::new(Box::new(MemoryStateStore::default())));
+    let library = Arc::new(StoreLibrary::new(store.clone()));
+    let link = Link::with_clock(DEPLOYMENT, state, library.clone(), Box::new(now));
+    link.connected(JuneApi::new(Arc::new(june.clone()), link.device_id()));
+    let destination = JuneDestination::with_retry(
+        link.clone(),
+        RetryPolicy {
+            waits: vec![Duration::ZERO, Duration::ZERO],
+        },
+    );
+    Harness {
+        store,
+        june,
+        link,
+        destination,
+        library,
+        folder: tempfile::tempdir().unwrap(),
+    }
+}
+
+impl Harness {
+    /// A ready meeting `n` with a recording in the temp folder.
+    fn meeting(&self, n: u128) -> Meeting {
+        let mut meeting = sample_data::meeting();
+        meeting.id = Uuid::from_u128(0xABCD_0000 + n);
+        meeting.title = format!("Meeting {n}");
+        self.store.save_meeting(&meeting).unwrap();
+        let folder = self
+            .folder
+            .path()
+            .join(steno_core::json::uuid_string(meeting.id));
+        std::fs::create_dir_all(&folder).unwrap();
+        let master = folder.join("master.caf");
+        std::fs::write(&master, b"audio").unwrap();
+        self.store
+            .save_asset(&AudioAsset {
+                id: derived_uuid(meeting.id, "asset"),
+                meeting_id: meeting.id,
+                url: steno_core::paths::file_url(&master, false),
+                format: AudioFormat::Caf48kFloat32,
+                lanes: vec![AudioLane::Mic],
+                sidecars_16k: std::collections::BTreeMap::new(),
+                mixdown_url: None,
+                retention: AudioRetention::KeepForever,
+                expires_at: None,
+            })
+            .unwrap();
+        meeting
+    }
+
+    fn recording(&self, meeting: &Meeting) -> std::path::PathBuf {
+        self.folder
+            .path()
+            .join(steno_core::json::uuid_string(meeting.id))
+            .join("master.caf")
+    }
+
+    /// What the delivery coordinator does: deliver and keep the row.
+    async fn deliver(&self, meeting_id: Uuid) -> Delivery {
+        let export = self.store.export(meeting_id).unwrap();
+        let previous = self.library.june_delivery(meeting_id).await.unwrap();
+        let receipt = previous.and_then(|row| row.receipt);
+        let mut delivery = Delivery {
+            id: Delivery::id_for(meeting_id, DESTINATION_ID),
+            meeting_id,
+            destination_id: DESTINATION_ID.to_owned(),
+            status: DeliveryStatus::Pending,
+            last_attempt_at: Some(now()),
+            receipt: receipt.clone(),
+        };
+        match self.destination.deliver(&export, receipt.as_ref()).await {
+            Ok(receipt) => {
+                delivery.receipt = Some(receipt);
+                delivery.status = DeliveryStatus::Delivered;
+            }
+            Err(error) => delivery.status = DeliveryStatus::Failed(error.to_string()),
+        }
+        let _ = self.store.save_delivery(&delivery);
+        delivery
+    }
+
+    fn device(&self) -> String {
+        id_string(self.link.device_id())
+    }
+
+    async fn changes(&self) -> Changes {
+        self.link.api().unwrap().changes().await.unwrap()
+    }
+
+    fn person(&self, axis: usize, name: &str) -> Person {
+        let person = sample_data::person(axis, name);
+        self.store.save_person(&person).unwrap();
+        person
+    }
+}
+
+fn status(delivery: &Delivery) -> String {
+    match &delivery.status {
+        DeliveryStatus::Failed(message) => format!("failed: {message}"),
+        other => format!("{:?}", other.kind()),
+    }
+}
+
+#[tokio::test]
+async fn created_then_unchanged_without_a_call_then_revised() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    let first = harness.deliver(meeting.id).await;
+    assert_eq!(status(&first), "Delivered");
+    let remote = first.receipt.as_ref().unwrap().remote.clone().unwrap();
+    assert_eq!(remote.revision, 1);
+    assert_eq!(remote.item_id, id_string(meeting.id));
+    assert_eq!(first.receipt.as_ref().unwrap().root, DEPLOYMENT);
+    assert_eq!(
+        first.receipt.as_ref().unwrap().files,
+        [] as [steno_core::DeliveredFile; 0]
+    );
+    let sent = &harness.june.calls_to(paths::PUT_MEETING)[0].args;
+    assert_eq!(sent["meeting"]["meeting"]["id"], id_string(meeting.id));
+    assert!(sent["meeting"].get("audio").is_none());
+
+    // The same content: the receipt answers, June is not called.
+    let again = harness.deliver(meeting.id).await;
+    assert_eq!(again.receipt, first.receipt);
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 1);
+
+    // A rename is a revision.
+    let mut renamed = meeting.clone();
+    renamed.title = "Renamed".to_owned();
+    harness.store.save_meeting(&renamed).unwrap();
+    let revised = harness.deliver(meeting.id).await;
+    assert_eq!(
+        revised.receipt.unwrap().remote.unwrap().revision,
+        2,
+        "June revised it"
+    );
+    assert_eq!(
+        harness.june.meeting(&id_string(meeting.id)).unwrap().1["meeting"]["title"],
+        "Renamed"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_receipt_gets_june_s_unchanged_and_another_deployment_s_receipt_does_not_count() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    harness
+        .store
+        .delete_deliveries(&[Delivery::id_for(meeting.id, DESTINATION_ID)])
+        .unwrap();
+    let again = harness.deliver(meeting.id).await;
+    assert_eq!(status(&again), "Delivered");
+    assert_eq!(again.receipt.unwrap().remote.unwrap().revision, 1);
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 2);
+
+    let mut foreign = harness
+        .library
+        .june_delivery(meeting.id)
+        .await
+        .unwrap()
+        .unwrap();
+    foreign.receipt.as_mut().unwrap().root = "https://other.test".to_owned();
+    harness.store.save_delivery(&foreign).unwrap();
+    harness.deliver(meeting.id).await;
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 3);
+}
+
+#[tokio::test]
+async fn only_ready_meetings_go() {
+    let harness = harness();
+    let mut meeting = harness.meeting(1);
+    meeting.state = MeetingState::Failed {
+        reason: "disk full at /Users/ada/x".to_owned(),
+    };
+    harness.store.save_meeting(&meeting).unwrap();
+    let export = harness.store.export(meeting.id).unwrap();
+    let error = harness
+        .destination
+        .deliver(&export, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), DestinationError::NotReady.to_string());
+    assert_eq!(harness.june.calls(), [] as [steno_june::testing::Call; 0]);
+}
+
+#[tokio::test]
+async fn transient_failures_are_retried_and_a_refusal_is_not() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.june.fail_next([
+        CallError::Unreachable("socket closed".to_owned()),
+        CallError::Unreachable("socket closed".to_owned()),
+    ]);
+    assert_eq!(status(&harness.deliver(meeting.id).await), "Delivered");
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 3);
+
+    let other = harness.meeting(2);
+    harness.june.fail_next(std::iter::repeat_n(
+        CallError::Unreachable("offline".to_owned()),
+        3,
+    ));
+    let failed = harness.deliver(other.id).await;
+    assert_eq!(
+        status(&failed),
+        "failed: June could not be reached: offline"
+    );
+
+    let third = harness.meeting(3);
+    harness
+        .june
+        .fail_next([CallError::Refused("schemaVersion 2 unknown".to_owned())]);
+    assert_eq!(
+        status(&harness.deliver(third.id).await),
+        "failed: June refused: schemaVersion 2 unknown"
+    );
+    assert_eq!(
+        harness.june.calls_to(paths::PUT_MEETING).len(),
+        3 + 3 + 1,
+        "a refusal is sent once"
+    );
+}
+
+#[tokio::test]
+async fn the_loop_redelivers_failed_rows_without_waiting_a_day() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.june.fail_next(std::iter::repeat_n(
+        CallError::Unreachable("offline".to_owned()),
+        3,
+    ));
+    let failed = harness.deliver(meeting.id).await;
+    assert!(status(&failed).starts_with("failed"));
+    // Inside the retry window: left alone.
+    harness
+        .link
+        .redeliver(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_none());
+    // Older than the window (the row's attempt at `now`, the pass later):
+    // a zero window stands in for the clock moving on.
+    harness
+        .link
+        .redeliver(&harness.destination, TimeDelta::seconds(-1))
+        .await
+        .unwrap();
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
+    let row = harness
+        .library
+        .june_delivery(meeting.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status(&row), "Delivered");
+}
+
+#[tokio::test]
+async fn a_pending_row_goes_on_the_next_pass() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness
+        .store
+        .save_delivery(&Delivery {
+            id: Delivery::id_for(meeting.id, DESTINATION_ID),
+            meeting_id: meeting.id,
+            destination_id: DESTINATION_ID.to_owned(),
+            status: DeliveryStatus::Pending,
+            last_attempt_at: None,
+            receipt: None,
+        })
+        .unwrap();
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
+}
+
+#[tokio::test]
+async fn a_deletion_in_june_deletes_here_keeps_nothing_and_is_acknowledged() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    let recording = harness.recording(&meeting);
+    assert!(recording.exists());
+
+    harness.june.delete_meeting_in_june(&id_string(meeting.id));
+    let changes = harness.changes().await;
+    harness.link.apply_changes(&changes).await.unwrap();
+
+    assert_eq!(harness.store.meeting(meeting.id).unwrap(), None);
+    assert!(!recording.exists(), "the audio went");
+    assert_eq!(
+        harness.store.deliveries(meeting.id).unwrap(),
+        [] as [steno_core::Delivery; 0]
+    );
+    assert!(
+        harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+    assert_eq!(
+        harness.changes().await.meetings,
+        [] as [steno_june::wire::Change; 0]
+    );
+    assert!(
+        !harness
+            .link
+            .sync_state()
+            .deleted_in_june
+            .contains(&meeting.id)
+    );
+}
+
+#[tokio::test]
+async fn put_answering_deleted_deletes_here_and_never_sends_again() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    harness.june.delete_meeting_in_june(&id_string(meeting.id));
+    let mut renamed = meeting.clone();
+    renamed.title = "Edited after June deleted it".to_owned();
+    harness.store.save_meeting(&renamed).unwrap();
+
+    let answer = harness.deliver(meeting.id).await;
+    assert_eq!(
+        status(&answer),
+        format!("failed: {}", DestinationError::DeletedInJune)
+    );
+    // The next pass deletes it here and acknowledges.
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert_eq!(harness.store.meeting(meeting.id).unwrap(), None);
+    assert!(
+        harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+}
+
+#[tokio::test]
+async fn a_busy_meeting_june_deleted_waits_for_the_next_pass() {
+    let harness = harness();
+    let mut meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    meeting.state = MeetingState::Processing;
+    harness.store.save_meeting(&meeting).unwrap();
+    harness.june.delete_meeting_in_june(&id_string(meeting.id));
+    harness
+        .link
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
+    assert!(harness.store.meeting(meeting.id).unwrap().is_some());
+    assert!(
+        !harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+
+    meeting.state = MeetingState::Ready;
+    harness.store.save_meeting(&meeting).unwrap();
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert_eq!(harness.store.meeting(meeting.id).unwrap(), None);
+    assert!(
+        harness
+            .june
+            .acknowledged(&harness.device(), &id_string(meeting.id))
+    );
+}
+
+#[tokio::test]
+async fn a_deletion_here_reaches_june_once_it_is_reachable_and_is_never_resent() {
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    let export = harness.store.export(meeting.id).unwrap();
+    harness.deliver(meeting.id).await;
+
+    harness.link.meeting_deleted_here(meeting.id);
+    harness
+        .june
+        .fail_next([CallError::Unreachable("offline".to_owned())]);
+    assert!(harness.link.send_deletions().await.is_err());
+    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
+
+    // A delivery racing the delete is refused before any call.
+    let calls = harness.june.calls().len();
+    let refused = harness
+        .destination
+        .deliver(&export, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), DestinationError::Deleted.to_string());
+    assert_eq!(harness.june.calls().len(), calls);
+
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.june.is_tombstone(&id_string(meeting.id)));
+    assert!(harness.link.sync_state().deleted_here.is_empty());
+    // June asks no acknowledgement of the device that deleted it.
+    assert_eq!(
+        harness.changes().await.meetings,
+        [] as [steno_june::wire::Change; 0]
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_meeting_june_never_had_is_fine() {
+    let harness = harness();
+    harness.link.meeting_deleted_here(Uuid::from_u128(99));
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.link.sync_state().deleted_here.is_empty());
+}
+
+#[tokio::test]
+async fn no_profile_leaves_without_consent() {
+    let harness = harness();
+    harness.person(1, "Ada");
+    harness.link.push_profiles().await.unwrap();
+    assert_eq!(
+        harness.june.calls_to(paths::PUT_PROFILE),
+        [] as [steno_june::testing::Call; 0]
+    );
+}
+
+#[tokio::test]
+async fn a_consented_profile_goes_once_and_again_when_it_changes() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    harness.link.push_profiles().await.unwrap();
+    let puts = harness.june.calls_to(paths::PUT_PROFILE);
+    assert_eq!(puts.len(), 1);
+    let sent = &puts[0].args["profile"];
+    assert_eq!(sent["consent"]["kind"], "confirmed");
+    assert_eq!(sent["consent"]["statementVersion"], wire::STATEMENT_VERSION);
+    assert_eq!(sent["consent"]["confirmedAt"], "2025-12-10T20:53:20.000Z");
+    assert_eq!(sent["personId"], id_string(ada.id));
+
+    let mut more = ada.clone();
+    more.sample_count = 2;
+    harness.store.save_person(&more).unwrap();
+    harness.link.push_profiles().await.unwrap();
+    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 2);
+}
+
+#[tokio::test]
+async fn withdrawing_consent_deletes_the_profile_in_june_and_keeps_the_voice_here() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness.link.set_consent(ada.id, Some(ConsentKind::Own));
+    harness.link.push_profiles().await.unwrap();
+    harness.link.set_consent(ada.id, None);
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert!(harness.june.profile(&id_string(ada.id)).is_none());
+    assert!(
+        harness
+            .store
+            .person(ada.id)
+            .unwrap()
+            .unwrap()
+            .embedding
+            .is_some()
+    );
+    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
+}
+
+#[tokio::test]
+async fn a_profile_june_deleted_loses_its_voice_here_and_is_acknowledged() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    harness.june.delete_profile_in_june(&id_string(ada.id));
+    harness
+        .link
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
+    let kept = harness.store.person(ada.id).unwrap().unwrap();
+    assert_eq!(kept.display_name, "Ada", "the person stays");
+    assert_eq!(kept.embedding, None);
+    assert!(
+        harness
+            .june
+            .acknowledged(&harness.device(), &id_string(ada.id))
+    );
+    assert_eq!(harness.link.consent(ada.id), None);
+    // Not sent back up.
+    harness.link.push_profiles().await.unwrap();
+    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
+}
+
+#[tokio::test]
+async fn a_profile_from_another_computer_comes_down_with_its_consent() {
+    let harness = harness();
+    let other = harness_profile();
+    harness.june.add_profile(other.to_value());
+    harness
+        .link
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
+    let person = harness.store.person(other.person_id).unwrap().unwrap();
+    assert_eq!(person.display_name, "Grace");
+    assert_eq!(person.embedding, Some(other.embedding.clone()));
+    assert_eq!(
+        harness.link.consent(other.person_id).unwrap().kind,
+        ConsentKind::Confirmed
+    );
+    // Not sent back, and not fetched again for the same revision.
+    harness.link.push_profiles().await.unwrap();
+    harness
+        .link
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
+    assert_eq!(
+        harness.june.calls_to(paths::PUT_PROFILE),
+        [] as [steno_june::testing::Call; 0]
+    );
+    assert_eq!(harness.june.calls_to(paths::GET_PROFILE).len(), 1);
+}
+
+fn harness_profile() -> wire::Profile {
+    wire::Profile {
+        person_id: Uuid::from_u128(0x6000),
+        display_name: "Grace".to_owned(),
+        email: None,
+        embedding: sample_data::embedding(7),
+        sample_count: 3,
+        consent: wire::Consent {
+            kind: ConsentKind::Confirmed,
+            statement_version: wire::STATEMENT_VERSION.to_owned(),
+            confirmed_at: now(),
+        },
+    }
+}
+
+/// The loop over `FakeJune`: registers, follows `changes`, and applies a
+/// deletion made in June while it runs.
+#[tokio::test]
+async fn the_loop_follows_changes_and_stops() {
+    struct FakeConnect(FakeJune, Uuid);
+    #[async_trait::async_trait]
+    impl Connect for FakeConnect {
+        async fn connect(&self) -> Result<JuneApi, CallError> {
+            Ok(JuneApi::new(Arc::new(self.0.clone()), self.1))
+        }
+    }
+
+    let harness = harness();
+    let meeting = harness.meeting(1);
+    harness.deliver(meeting.id).await;
+    harness.link.disconnect();
+    let stop = Arc::new(Notify::new());
+    let destination = Arc::new(JuneDestination::new(harness.link.clone()));
+    let task = tokio::spawn(harness.link.clone().run(
+        Arc::new(FakeConnect(harness.june.clone(), Uuid::from_u128(5))),
+        DeviceInfo {
+            name: "Ada's Mac".to_owned(),
+            platform: "macos".to_owned(),
+            app_version: "0.11.0".to_owned(),
+        },
+        destination,
+        stop.clone(),
+    ));
+    harness.june.delete_meeting_in_june(&id_string(meeting.id));
+    wait_for(|| harness.store.meeting(meeting.id).unwrap().is_none()).await;
+    let register = &harness.june.calls_to(paths::REGISTER_DEVICE)[0].args;
+    assert_eq!(register["name"], "Ada's Mac");
+    assert_eq!(register["deviceId"], id_string(Uuid::from_u128(5)));
+    wait_for(|| harness.link.status().last_synced_at.is_some()).await;
+    stop.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+/// A sign-in June stopped accepting ends the loop and asks for a sign-in.
+#[tokio::test]
+async fn an_unauthenticated_answer_stops_the_loop_and_asks_to_sign_in() {
+    struct FakeConnect(FakeJune);
+    #[async_trait::async_trait]
+    impl Connect for FakeConnect {
+        async fn connect(&self) -> Result<JuneApi, CallError> {
+            Ok(JuneApi::new(Arc::new(self.0.clone()), Uuid::from_u128(5)))
+        }
+    }
+    let harness = harness();
+    harness.link.disconnect();
+    harness.june.sign_out();
+    let destination = Arc::new(JuneDestination::new(harness.link.clone()));
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        harness.link.clone().run(
+            Arc::new(FakeConnect(harness.june.clone())),
+            DeviceInfo {
+                name: "Mac".to_owned(),
+                platform: "macos".to_owned(),
+                app_version: "0".to_owned(),
+            },
+            destination,
+            Arc::new(Notify::new()),
+        ),
+    )
+    .await
+    .unwrap();
+    let status = harness.link.status();
+    assert!(status.needs_sign_in);
+    assert!(!status.connected);
+}
+
+async fn wait_for(mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out");
+}

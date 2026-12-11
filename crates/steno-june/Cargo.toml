@@ -1,0 +1,51 @@
+[package]
+name = "steno-june"
+description = "June sync: sign-in with a June account and two-way sync of meetings and voice profiles over Convex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# `testing`: `FakeJune`, the Steno sync API in memory, for this crate's
+# tests and the services' tests.
+testing = []
+
+# Nothing in the core depends on this crate: the services wire it, the CLI
+# drives it, and the later core split moves it whole (plan
+# `.plans/2026-12-11-june-sync.md`).
+[dependencies]
+# The Convex client's auth callback answers `anyhow::Result`.
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+convex.workspace = true
+futures-util.workspace = true
+# PKCE verifier and state.
+rand.workspace = true
+# WorkOS's token endpoint, over rustls with the `ring` provider as
+# `steno-llm` (no OpenSSL).
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+steno-core = { path = "../steno-core", features = ["tokio"] }
+thiserror.workspace = true
+# `net` for the sign-in's loopback listener, `time` for retries and backoff.
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+steno-june = { path = ".", features = ["testing"] }
+steno-core = { path = "../steno-core", features = ["testing", "tokio"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }
+
+[lints]
+workspace = true

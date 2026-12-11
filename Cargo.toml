@@ -123,6 +123,12 @@ keyring = { version = "3", default-features = false, features = ["apple-native",
 # `persistence` modifier, so the services keep theirs on this computer.
 keyring-core = "1"
 windows-native-keyring-store = { version = "1", default-features = false }
+# June sync (`steno-june`, plan `.plans/2026-12-11-june-sync.md`): the
+# official Convex client, over rustls with the platform's roots (no OpenSSL);
+# rustls's `ring` provider is installed by `steno-june` itself, as
+# `steno-llm` does. Pinned exactly: the client's sync protocol moves between
+# releases.
+convex = { version = "=0.10.4", default-features = false, features = ["rustls-tls-native-roots"] }
 # The `steno` CLI's argument parser.
 clap = { version = "4", features = ["derive"] }
 # Build only
