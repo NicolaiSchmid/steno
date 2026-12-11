@@ -261,6 +261,9 @@ impl JuneSync {
                 task.abort();
                 let _ = task.await;
             }
+            // A local change the abort cut off finishes with its
+            // bookkeeping first.
+            running.link.settle().await;
             // A pipeline delivery may still be sending through the
             // destination: wait for it, and refuse the next.
             running.link.close().await;

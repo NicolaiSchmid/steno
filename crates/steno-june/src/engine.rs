@@ -120,6 +120,10 @@ pub struct Link {
     /// the app can finish what a delivery completes (the audio's deferred
     /// retention).
     redelivered: Mutex<Option<RedeliveredHook>>,
+    /// Held by each local change the loop makes (a deletion June asked
+    /// for, a voice saved or removed) for the change and its bookkeeping;
+    /// [`Link::settle`] waits for them.
+    local_changes: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl Link {
@@ -150,6 +154,7 @@ impl Link {
             calls: tokio::sync::RwLock::new(true),
             deliveries: Mutex::new(std::collections::HashMap::new()),
             redelivered: Mutex::new(None),
+            local_changes: Arc::new(tokio::sync::RwLock::new(())),
         })
     }
 
@@ -238,6 +243,28 @@ impl Link {
             .or_default()
             .clone();
         lock.lock_owned().await
+    }
+
+    /// Runs a local change and its bookkeeping as a task of its own, so a
+    /// sync loop stopped meanwhile cannot drop it halfway: the store's
+    /// blocking write would go on without its bookkeeping.
+    async fn shielded<T: Send + 'static>(
+        &self,
+        change: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> Result<T, CallError> {
+        let gate = self.local_changes.clone().read_owned().await;
+        tokio::spawn(async move {
+            let _gate = gate;
+            change.await
+        })
+        .await
+        .map_err(|error| CallError::Local(format!("a local change did not finish: {error}")))
+    }
+
+    /// Waits for the local changes under way: after this, the loop's
+    /// last change and its bookkeeping are done.
+    pub async fn settle(&self) {
+        drop(self.local_changes.write().await);
     }
 
     /// Drops the connection: sign-out.
@@ -359,13 +386,23 @@ impl Link {
                 }
                 continue;
             }
-            match self.local.delete_meeting(id).await {
-                Ok(LocalDelete::Deleted { leftovers }) if !leftovers.is_empty() => {
-                    // Acknowledged once the files are gone too.
-                    self.state.update(|state| {
-                        state.leftover_files.insert(id, leftovers);
-                    });
-                }
+            let (local, state) = (self.local.clone(), self.state.clone());
+            let outcome = self
+                .shielded(async move {
+                    let outcome = local.delete_meeting(id).await;
+                    if let Ok(LocalDelete::Deleted { leftovers }) = &outcome
+                        && !leftovers.is_empty()
+                    {
+                        // Acknowledged once the files are gone too.
+                        state.update(|state| {
+                            state.leftover_files.insert(id, leftovers.clone());
+                        });
+                    }
+                    outcome
+                })
+                .await?;
+            match outcome {
+                Ok(LocalDelete::Deleted { leftovers }) if !leftovers.is_empty() => {}
                 Ok(LocalDelete::Deleted { .. } | LocalDelete::Absent) => gone.push(id),
                 Ok(LocalDelete::Busy) => {
                     tracing::info!("a meeting June deleted is busy here; deleted later");
@@ -406,14 +443,18 @@ impl Link {
     /// Removes a person's voice here; the person and their name stay, as
     /// meetings point at them.
     async fn remove_voice(&self, person_id: Uuid) -> steno_core::protocols::BoundaryResult<()> {
-        if let Some(mut person) = self.local.person(person_id).await?
-            && person.embedding.is_some()
-        {
-            person.embedding = None;
-            person.sample_count = 0;
-            self.local.save_person(person).await?;
-        }
-        Ok(())
+        let local = self.local.clone();
+        self.shielded(async move {
+            if let Some(mut person) = local.person(person_id).await?
+                && person.embedding.is_some()
+            {
+                person.embedding = None;
+                person.sample_count = 0;
+                local.save_person(person).await?;
+            }
+            Ok(())
+        })
+        .await?
     }
 
     /// Sends the deletions made here.
@@ -650,19 +691,23 @@ impl Link {
                 .as_ref()
                 .map_or_else(|| (self.now)(), |person| person.created_at),
         };
-        self.local.save_person(person).await.map_err(local_error)?;
-        let hash = profile.content_hash();
-        self.state.update(|state| {
-            // Withdrawn here while the profile came down: June deletes it next.
-            if state.profiles_deleted_here.contains(&profile.person_id) {
-                return;
-            }
-            let entry = state.profiles.entry(profile.person_id).or_default();
-            entry.consent = Some(profile.consent.clone());
-            entry.uploaded_hash = Some(hash);
-            entry.revision = Some(change.revision);
-        });
-        Ok(())
+        let (local, state, revision) = (self.local.clone(), self.state.clone(), change.revision);
+        self.shielded(async move {
+            local.save_person(person).await.map_err(local_error)?;
+            let hash = profile.content_hash();
+            state.update(|state| {
+                // Withdrawn here while the profile came down: June deletes it next.
+                if state.profiles_deleted_here.contains(&profile.person_id) {
+                    return;
+                }
+                let entry = state.profiles.entry(profile.person_id).or_default();
+                entry.consent = Some(profile.consent.clone());
+                entry.uploaded_hash = Some(hash);
+                entry.revision = Some(revision);
+            });
+            Ok(())
+        })
+        .await?
     }
 
     // ─── Meetings ──────────────────────────────────────────────────────
