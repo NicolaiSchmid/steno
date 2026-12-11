@@ -2225,6 +2225,8 @@ impl BridgeHost for Host {
             .deliveries
             .iter()
             .filter_map(|delivery| delivery.receipt.as_ref())
+            // A remote receipt (June) names no folder on this computer.
+            .filter(|receipt| receipt.remote.is_none())
             .map(|receipt| Path::new(&receipt.root).join(&receipt.folder))
             .next()
             .ok_or_else(|| BridgeError::not_found("Nothing has been exported yet."))?;

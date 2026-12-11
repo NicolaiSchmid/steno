@@ -163,3 +163,35 @@ fn voices_follow_the_sync_s_consents() {
     let snapshot = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
     assert!(snapshot["profiles"][0].get("consent").is_none());
 }
+
+/// A June receipt names no folder: Reveal stays off for it.
+#[test]
+fn a_june_receipt_is_not_revealed() {
+    let harness = Harness::builder().with_june().seed(populate_sample).build();
+    let meeting = sample_meeting().id;
+    harness
+        .store
+        .save_delivery(&steno_core::Delivery {
+            id: steno_core::Delivery::id_for(meeting, "june"),
+            meeting_id: meeting,
+            destination_id: "june".to_owned(),
+            status: steno_core::DeliveryStatus::Delivered,
+            last_attempt_at: Some(now()),
+            receipt: Some(steno_core::DeliveryReceipt {
+                root: "https://june.test#user_1".to_owned(),
+                folder: "516eade8-40e5-4434-8aaf-9214a21a604e".to_owned(),
+                files: Vec::new(),
+                renderer_version: 1,
+                warnings: Vec::new(),
+                remote: Some(steno_core::RemoteItem {
+                    item_id: "516eade8-40e5-4434-8aaf-9214a21a604e".to_owned(),
+                    revision: 1,
+                    content_sha256: vec![0; 32],
+                }),
+            }),
+        })
+        .unwrap();
+    harness.host.store_changed();
+    let detail = harness.snapshot(BridgeTopic::MeetingDetail);
+    assert_eq!(detail["export"]["canReveal"], false, "{detail}");
+}

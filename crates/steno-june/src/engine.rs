@@ -727,7 +727,6 @@ impl Link {
             .june_backlog(now, retry_after)
             .await
             .map_err(local_error)?;
-        let mut first_error = None;
         for meeting_id in backlog {
             match self.deliver_one(destination, meeting_id).await? {
                 Some(Ok(())) => {
@@ -740,13 +739,15 @@ impl Link {
                         hook(meeting_id);
                     }
                 }
+                // June is gone or the sign-in is: the rest waits for the
+                // next pass, so the loop gets back to its backoff at once.
                 Some(Err(error)) if error.is_transient() || error == CallError::Unauthenticated => {
-                    first_error.get_or_insert(error);
+                    return Err(error);
                 }
                 _ => {}
             }
         }
-        first_error.map_or(Ok(()), Err)
+        Ok(())
     }
 
     /// One pass: deletions both ways, profiles both ways, the backlog.

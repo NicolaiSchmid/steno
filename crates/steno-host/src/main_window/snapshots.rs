@@ -387,7 +387,14 @@ fn export_snapshot(detail: &MeetingDetailViewModel, zone: FixedOffset) -> Detail
                     .collect::<Vec<_>>()
                     .join("; "),
                 can_reexport: detail.can_reexport(),
-                can_reveal: deliveries.iter().any(|delivery| delivery.receipt.is_some()),
+                // Only a folder destination's receipt names a path; a
+                // remote one (June) has nothing to reveal.
+                can_reveal: deliveries.iter().any(|delivery| {
+                    delivery
+                        .receipt
+                        .as_ref()
+                        .is_some_and(|receipt| receipt.remote.is_none())
+                }),
             }
         }
     }
