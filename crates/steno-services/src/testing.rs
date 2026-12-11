@@ -381,16 +381,27 @@ fn app_over_pipeline(
     let mut services = fakes.services();
     services.recorder = recorder.clone();
     services.speech_models = speech_models;
+    let paths = steno_core::StenoPaths::new(root.join("support"));
+    let secrets: Arc<dyn steno_core::SecretStore> =
+        Arc::new(steno_core::testing::InMemorySecretStore::new());
+    let june = crate::june::june_sync(
+        store,
+        &secrets,
+        &paths,
+        "0.0.0",
+        &tokio::runtime::Handle::current(),
+    );
     crate::App {
-        paths: steno_core::StenoPaths::new(root.join("support")),
+        paths,
         store: store.clone(),
-        secrets: Arc::new(steno_core::testing::InMemorySecretStore::new()),
+        secrets,
         events: MeetingEventBus::new(),
         pipeline,
         sweep: steno_pipeline::RetentionSweep::new(store.clone()),
         services,
         updates: None,
         handover: None,
+        june,
         gated_handover: None,
         import_gate: None,
         recorder,

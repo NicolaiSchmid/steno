@@ -57,5 +57,9 @@
   "onboarding.import",
   "meeting.detail.keyWithheld",
   "settings.iphone.waiting",
-  "onboarding.handoff"
+  "onboarding.handoff",
+  "settings.june",
+  "settings.june.signedIn",
+  "params.settings.june.signIn",
+  "params.settings.june.setConsent"
 ]

@@ -5697,6 +5697,7 @@ dependencies = [
  "steno-diarize",
  "steno-handover",
  "steno-host",
+ "steno-june",
  "steno-llm",
  "steno-macos",
  "steno-pipeline",
@@ -5708,6 +5709,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "whoami",
  "windows-native-keyring-store",
  "zbus",
 ]

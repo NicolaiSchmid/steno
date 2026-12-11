@@ -18,12 +18,13 @@ use serde_json::Value;
 
 use crate::commands::{
     AssetIdParams, ChosenPathReply, ConfirmDestructiveParams, ConfirmReply, DeviceIdParams,
-    ExportUpdateParams, MeetingIdParams, OpenUrlParams, PageLayoutParams, PermissionKindParams,
-    PlayTurnParams, RejectSpeakerParams, SaveNotesParams, SelectSpeakerParams,
-    SetAutomaticUpdatesParams, SetBoolParams, SetFilterParams, SetQueryParams, SetRetentionParams,
-    SetStringParams, SetTabParams, SetTagFilterParams, SetTagsParams, SetTemplateParams,
-    SetTurnSpeakerParams, SetupStepParams, SpeakerIdParams, SpeakerOptionsParams,
-    SpeakerOptionsReply, StartRecordingParams, SummariesUpdateParams, WindowParams,
+    ExportUpdateParams, JuneConsentParams, JuneSignInParams, MeetingIdParams, OpenUrlParams,
+    PageLayoutParams, PermissionKindParams, PlayTurnParams, RejectSpeakerParams, SaveNotesParams,
+    SelectSpeakerParams, SetAutomaticUpdatesParams, SetBoolParams, SetFilterParams, SetQueryParams,
+    SetRetentionParams, SetStringParams, SetTabParams, SetTagFilterParams, SetTagsParams,
+    SetTemplateParams, SetTurnSpeakerParams, SetupStepParams, SpeakerIdParams,
+    SpeakerOptionsParams, SpeakerOptionsReply, StartRecordingParams, SummariesUpdateParams,
+    WindowParams,
 };
 use crate::envelope::{BridgeError, BridgeEvent, BridgeMethod, BridgeReply, BridgeRequest};
 use crate::json;
@@ -197,6 +198,10 @@ bridge_host! {
     SettingsPhoneRevoke => fn settings_phone_revoke(params: DeviceIdParams) -> ();
     SettingsPhoneTryAgain => fn settings_phone_try_again() -> ();
     SettingsPhonePairAgain => fn settings_phone_pair_again() -> ConfirmReply;
+    SettingsJuneSignIn => fn settings_june_sign_in(params: JuneSignInParams) -> ();
+    SettingsJuneCancelSignIn => fn settings_june_cancel_sign_in() -> ();
+    SettingsJuneSignOut => fn settings_june_sign_out() -> ConfirmReply;
+    SettingsJuneSetConsent => fn settings_june_set_consent(params: JuneConsentParams) -> ();
 
     OnboardingRequest => fn onboarding_request(params: PermissionKindParams) -> ();
     OnboardingSkip => fn onboarding_skip(params: PermissionKindParams) -> ();
@@ -286,6 +291,10 @@ struct RawRequest {
 }
 
 /// Reads a request body, or the reply to send instead.
+// The reply holds a `serde_json::Value`, an `IndexMap` and over the lint's
+// size where the Convex client turns on `preserve_order` (`steno-june`);
+// one decode per message, so the size does not matter.
+#[allow(clippy::result_large_err)]
 fn decode_request(body: &str) -> Result<BridgeRequest, BridgeReply> {
     let invalid =
         |id: &str, message: &str| Err(BridgeReply::error(id, BridgeError::invalid_params(message)));

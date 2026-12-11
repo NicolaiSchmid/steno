@@ -76,10 +76,16 @@ fixtures![
     "meeting.detail.keyWithheld",
     "settings.iphone.waiting",
     "onboarding.handoff",
+    "settings.june",
+    "settings.june.signedIn",
+    "params.settings.june.signIn",
+    "params.settings.june.setConsent",
 ];
 
 /// The contract's topics. Other snapshot-shaped fixtures feed the mock's
-/// scenarios and are never emitted under their own names.
+/// scenarios and are never emitted under their own names. `settings.june`
+/// is left out, as the mock transport leaves it out without a `june-*`
+/// scenario: the fixture host is a host without June mode.
 pub const TOPICS: [&str; 12] = [
     "app",
     "recording",
@@ -107,6 +113,7 @@ const REPLY_ALIASES: &[(&str, &[&str])] = &[
             "meeting.deleteRecordingNow",
             "meeting.setKeepAudio",
             "settings.iphone.pairAgain",
+            "settings.june.signOut",
         ],
     ),
     (
@@ -205,6 +212,8 @@ mod tests {
             "meeting.detail.keyWithheld",
             "settings.iphone.waiting",
             "onboarding.handoff",
+            "settings.june",
+            "settings.june.signedIn",
         ] {
             assert!(fixture(key).is_some(), "{key} is recorded");
             assert!(

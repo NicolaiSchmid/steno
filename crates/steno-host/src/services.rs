@@ -593,6 +593,50 @@ pub trait WithheldApiKey: Send + Sync {
     fn withheld(&self, settings: &Settings) -> bool;
 }
 
+/// June mode's account and sync, as Settings shows them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JuneState {
+    pub signed_in: bool,
+    pub signing_in: bool,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    /// Signed in, but June no longer accepts the sign-in.
+    pub needs_sign_in: bool,
+    pub last_synced_at: Option<DateTime<Utc>>,
+    pub sync_error: Option<String>,
+}
+
+/// One person with a voice and their consent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JuneVoice {
+    pub person_id: Uuid,
+    pub name: String,
+    pub is_me: bool,
+    pub consent: Option<steno_bridge::JuneConsentKind>,
+    pub in_june: bool,
+}
+
+/// June mode (`steno-june`): sign-in, sign-out, the sync's state, the
+/// consent per voice profile. `None` in [`Services`] where the host does
+/// not offer it; then Steno is in local mode only and Settings shows no
+/// June card.
+pub trait June: Send + Sync {
+    fn state(&self) -> JuneState;
+    /// Opens the sign-in page in the browser and waits for it to come back
+    /// (minutes at most), so the host calls it with its lock released.
+    fn sign_in(&self, method: steno_bridge::JuneSignInMethod) -> BoundaryResult<()>;
+    fn cancel_sign_in(&self);
+    /// Stops the sync and returns to local mode; meetings stay here.
+    fn sign_out(&self) -> BoundaryResult<()>;
+    /// The persons with a voice, "me" first.
+    fn voices(&self) -> Vec<JuneVoice>;
+    fn set_consent(&self, person_id: Uuid, consent: Option<steno_bridge::JuneConsentKind>);
+    /// The user deleted the meeting here: June deletes it too.
+    fn meeting_deleted(&self, meeting_id: Uuid);
+    /// The consent statements and their version.
+    fn statements(&self) -> steno_bridge::JuneConsentStatements;
+}
+
 /// Everything the host is handed at construction, one `Arc` each so a test
 /// keeps a handle on its fake.
 #[derive(Clone)]
@@ -621,6 +665,8 @@ pub struct Services {
     pub swift_import: Option<Arc<dyn SwiftImport>>,
     /// What may withhold the API key, while there is such a gate.
     pub withheld_api_key: Option<Arc<dyn WithheldApiKey>>,
+    /// June mode, where the host offers it.
+    pub june: Option<Arc<dyn June>>,
 }
 
 /// `std::fs` as the [`FileSystem`].

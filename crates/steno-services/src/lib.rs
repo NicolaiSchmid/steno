@@ -45,6 +45,7 @@ pub mod clip_player;
 pub mod detection;
 pub mod export;
 pub mod handover;
+pub mod june;
 #[cfg(test)]
 mod keychain_reset_tests;
 #[cfg(test)]

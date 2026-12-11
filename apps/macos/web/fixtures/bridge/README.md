@@ -17,7 +17,7 @@ Playwright screens read the same files through the mock transport
 become command replies). A drift between the two contracts fails both sides.
 Do not edit these files by hand, and do not format them: Biome skips them.
 
-Four fixtures have no Swift sample: `onboarding.import.json`, the Tauri
+Eight fixtures have no Swift sample: `onboarding.import.json`, the Tauri
 app's import step, which the Swift app never shows;
 `meeting.detail.keyWithheld.json`, a meeting whose summary was skipped while
 that import withheld the API key, which the Swift app never skips;
@@ -25,7 +25,10 @@ that import withheld the API key, which the Swift app never skips;
 waits for Try again or Pair again, which the Swift app never shows; and
 `onboarding.handoff.json`, onboarding's first page after the update from the
 Swift app with its speech models and vault rows, which the Swift app does
-not have. They were written in the recorder's format, so they are the
+not have; and June mode (`settings.june.json` signed out,
+`settings.june.signedIn.json`, and the params of `settings.june.signIn` and
+`settings.june.setConsent`), which only the Tauri app offers
+(`.plans/2026-12-11-june-sync.md`). They were written in the recorder's format, so they are the
 exception to the rule above: edit them by hand, keeping that format.
 `crates/steno-host/tests/parity.rs` (`onboarding_import`,
 `meeting_detail_key_withheld`, `settings_iphone_waiting`,

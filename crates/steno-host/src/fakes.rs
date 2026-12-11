@@ -17,9 +17,9 @@ use uuid::Uuid;
 
 use crate::services::{
     AudioDevices, AutoStopStatus, ClipPlayer, Clock, CodexModel, CodexModelsError, ExportValidator,
-    FileSystem, FolderUsage, Handover, INSTALLING_UPDATE, InputDevice, LeftRecording,
-    ListenerState, LlmService, LoginItem, LoginItemStatus, Opener, PairingCode, Permissions,
-    Pipeline, Preferences, ProcessAgainRefusal, QUITTING_REFUSAL, QrEncoder, Recorder,
+    FileSystem, FolderUsage, Handover, INSTALLING_UPDATE, InputDevice, June, JuneState, JuneVoice,
+    LeftRecording, ListenerState, LlmService, LoginItem, LoginItemStatus, Opener, PairingCode,
+    Permissions, Pipeline, Preferences, ProcessAgainRefusal, QUITTING_REFUSAL, QrEncoder, Recorder,
     RecorderStatus, Services, SpeechModels, StartHold, SwiftImport, SwiftImportStage,
     SwiftImportStatus, UpdateOutcome, Updater, VaultRefusal, WithheldApiKey,
     permission_is_required,
@@ -1220,6 +1220,69 @@ impl WithheldApiKey for FakeWithheldApiKey {
     }
 }
 
+/// A [`June`] in memory: signs in at once as `ada@example.com` unless
+/// `refuse` holds a reason.
+#[derive(Debug, Default)]
+pub struct FakeJune {
+    pub state: Mutex<JuneState>,
+    pub voices: Mutex<Vec<JuneVoice>>,
+    pub refuse: Mutex<Option<String>>,
+    pub deleted: Mutex<Vec<Uuid>>,
+    pub sign_ins: Mutex<Vec<steno_bridge::JuneSignInMethod>>,
+}
+
+impl June for FakeJune {
+    fn state(&self) -> JuneState {
+        lock(&self.state).clone()
+    }
+
+    fn sign_in(&self, method: steno_bridge::JuneSignInMethod) -> BoundaryResult<()> {
+        lock(&self.sign_ins).push(method);
+        if let Some(reason) = lock(&self.refuse).clone() {
+            return Err(reason.into());
+        }
+        let mut state = lock(&self.state);
+        state.signed_in = true;
+        state.email = Some("ada@example.com".to_owned());
+        Ok(())
+    }
+
+    fn cancel_sign_in(&self) {
+        lock(&self.state).signing_in = false;
+    }
+
+    fn sign_out(&self) -> BoundaryResult<()> {
+        *lock(&self.state) = JuneState::default();
+        Ok(())
+    }
+
+    fn voices(&self) -> Vec<JuneVoice> {
+        lock(&self.voices).clone()
+    }
+
+    fn set_consent(&self, person_id: Uuid, consent: Option<steno_bridge::JuneConsentKind>) {
+        for voice in lock(&self.voices).iter_mut() {
+            if voice.person_id == person_id {
+                voice.consent = consent;
+            }
+        }
+    }
+
+    fn meeting_deleted(&self, meeting_id: Uuid) {
+        lock(&self.deleted).push(meeting_id);
+    }
+
+    fn statements(&self) -> steno_bridge::JuneConsentStatements {
+        steno_bridge::JuneConsentStatements {
+            version: "2026-12-11".to_owned(),
+            own: "This is my own voice. June may keep it to recognise me in my meetings."
+                .to_owned(),
+            confirmed: "This person agreed that June keeps their voice profile to recognise them in my meetings."
+                .to_owned(),
+        }
+    }
+}
+
 /// Every fake at once, with a handle on each, for building [`Services`].
 pub struct FakeServices {
     pub clock: Arc<FakeClock>,
@@ -1243,6 +1306,7 @@ pub struct FakeServices {
     pub secrets: Arc<InMemorySecretStore>,
     pub swift_import: Option<Arc<FakeSwiftImport>>,
     pub withheld_api_key: Option<Arc<FakeWithheldApiKey>>,
+    pub june: Option<Arc<FakeJune>>,
 }
 
 impl FakeServices {
@@ -1274,6 +1338,7 @@ impl FakeServices {
             secrets: Arc::new(InMemorySecretStore::new()),
             swift_import: None,
             withheld_api_key: None,
+            june: None,
         }
     }
 
@@ -1320,6 +1385,7 @@ impl FakeServices {
                 .withheld_api_key
                 .clone()
                 .map(|withheld| withheld as Arc<dyn WithheldApiKey>),
+            june: self.june.clone().map(|june| june as Arc<dyn June>),
         }
     }
 }

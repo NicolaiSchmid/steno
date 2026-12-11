@@ -150,6 +150,12 @@ impl HarnessBuilder {
         self
     }
 
+    /// Adds June mode, signed out.
+    pub fn with_june(mut self) -> Self {
+        self.fakes.june = Some(Arc::new(steno_host::fakes::FakeJune::default()));
+        self
+    }
+
     /// Adds a gate over the API key that withholds it while `withheld`.
     pub fn with_withheld_api_key(mut self, withheld: bool) -> Self {
         self.fakes.withheld_api_key = Some(Arc::new(steno_host::fakes::FakeWithheldApiKey {

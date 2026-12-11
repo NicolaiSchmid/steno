@@ -129,6 +129,13 @@ const FIXTURES: &[(&str, Reencode)] = &[
     ),
     ("settings.iphone.waiting", reencode::<PhoneSettingsSnapshot>),
     ("onboarding.handoff", reencode::<OnboardingSnapshot>),
+    ("settings.june", reencode::<JuneSettingsSnapshot>),
+    ("settings.june.signedIn", reencode::<JuneSettingsSnapshot>),
+    ("params.settings.june.signIn", reencode::<JuneSignInParams>),
+    (
+        "params.settings.june.setConsent",
+        reencode::<JuneConsentParams>,
+    ),
 ];
 
 fn index() -> Vec<String> {

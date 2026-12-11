@@ -31,6 +31,9 @@ steno-core = { path = "../steno-core", features = ["tokio"] }
 # The ONNX diarizer only; the CoreML diarizer is not wired.
 steno-diarize = { path = "../steno-diarize", default-features = false, features = ["onnx"] }
 steno-handover = { path = "../steno-handover" }
+# June mode (`.plans/2026-12-11-june-sync.md`): built in every graph,
+# started only after a sign-in.
+steno-june = { path = "../steno-june" }
 # The host's fakes for the platform services the shell does not supply yet
 # (permissions, clip player; the updater and the login item when the shell
 # passes none). The plan's "Pipeline and services (WP6b)" list says
@@ -44,6 +47,8 @@ tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "macros
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+# The computer's name June lists the device under.
+whoami.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 steno-speech-coreml = { path = "../steno-speech-coreml" }
