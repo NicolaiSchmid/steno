@@ -24,6 +24,10 @@ use crate::state::SharedState;
 use crate::transport::{Account, CallError, ConvexTransport, DeviceInfo, JuneApi};
 use crate::wire::{Consent, ConsentKind};
 
+/// How long sign-out waits for the loop's step under way before it drops
+/// it.
+pub const STOP_PATIENCE: Duration = Duration::from_secs(10);
+
 /// How long the browser has to come back.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -244,9 +248,19 @@ impl JuneSync {
     pub async fn stop(&self) {
         let running = self.running().take();
         if let Some(running) = running {
+            // The loop ends at its next turn, after the step under way (a
+            // local deletion, a voice saved) finished with its
+            // bookkeeping; one still waiting for June after
+            // `STOP_PATIENCE` is dropped.
             running.stop.notify_one();
-            running.task.abort();
-            let _ = running.task.await;
+            let mut task = running.task;
+            if tokio::time::timeout(STOP_PATIENCE, &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
             // A pipeline delivery may still be sending through the
             // destination: wait for it, and refuse the next.
             running.link.close().await;
@@ -272,9 +286,23 @@ impl JuneSync {
     ) -> Result<Account, AuthError> {
         let endpoints = JuneEndpoints::for_new_sign_in();
         let cancel = Arc::new(Notify::new());
-        *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
+        // One attempt at a time: a new one cancels the one before.
+        if let Some(previous) = self
+            .sign_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(cancel.clone())
+        {
+            previous.notify_one();
+        }
         let outcome = self.sign_in_with(&endpoints, method, open, &cancel).await;
-        *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut current = self.sign_in.lock().unwrap_or_else(PoisonError::into_inner);
+        if current
+            .as_ref()
+            .is_some_and(|slot| Arc::ptr_eq(slot, &cancel))
+        {
+            *current = None;
+        }
         outcome
     }
 
@@ -304,7 +332,13 @@ impl JuneSync {
             () = cancel.notified() => return Err(AuthError::Cancelled),
         };
         let lifecycle = self.lifecycle.lock().await;
-        if *lifecycle != generation {
+        let superseded = !self
+            .sign_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|slot| std::ptr::eq(Arc::as_ptr(slot), cancel));
+        if *lifecycle != generation || superseded {
             // Signed out while the browser was open: this sign-in is void.
             return Err(AuthError::Cancelled);
         }
