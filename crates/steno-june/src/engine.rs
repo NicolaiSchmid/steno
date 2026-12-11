@@ -879,6 +879,13 @@ impl Link {
         self.state
             .update(|state| state.enter(&account, &self.deployment));
         let mut changes = api.subscribe_changes().await?;
+        // One schedule for the healthy pass, kept across changes and pokes,
+        // so traffic never postpones it.
+        let mut healthy = tokio::time::interval_at(
+            tokio::time::Instant::now() + Backoff::HEALTHY,
+            Backoff::HEALTHY,
+        );
+        healthy.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let outcome = tokio::select! {
                 () = stop.notified() => return Ok(()),
@@ -891,7 +898,7 @@ impl Link {
                     },
                 },
                 () = self.poke.notified() => self.pass(destination, FAILED_ROW_RETRY).await,
-                () = tokio::time::sleep(Backoff::HEALTHY) => self.pass(destination, FAILED_ROW_RETRY).await,
+                _ = healthy.tick() => self.pass(destination, FAILED_ROW_RETRY).await,
             };
             match outcome {
                 Ok(()) => {
