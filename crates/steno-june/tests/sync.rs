@@ -681,3 +681,29 @@ async fn wait_for(mut done: impl FnMut() -> bool) {
     }
     panic!("timed out");
 }
+
+#[tokio::test]
+async fn consent_withdrawn_during_the_upload_still_deletes_the_profile_in_june() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    let link = harness.link.clone();
+    let person = ada.id;
+    harness.june.before_answer(move |path| {
+        if path == paths::PUT_PROFILE {
+            link.set_consent(person, None);
+        }
+    });
+    harness.link.push_profiles().await.unwrap();
+    assert!(
+        harness.june.profile(&id_string(ada.id)).is_some(),
+        "it landed"
+    );
+    harness.link.send_deletions().await.unwrap();
+    assert!(harness.june.profile(&id_string(ada.id)).is_none());
+    assert_eq!(harness.link.consent(ada.id), None);
+    harness.link.push_profiles().await.unwrap();
+    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
+}

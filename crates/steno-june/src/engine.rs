@@ -359,10 +359,10 @@ impl Link {
                     confirmed_at: now,
                 });
             }
+            // Queued whether or not June has it yet: an upload under way
+            // may land after this, and June answers `unknown` otherwise.
             None => {
-                if let Some(profile) = state.profiles.remove(&person_id)
-                    && (profile.uploaded_hash.is_some() || profile.revision.is_some())
-                {
+                if state.profiles.remove(&person_id).is_some() {
                     state.profiles_deleted_here.insert(person_id);
                 }
             }
@@ -420,6 +420,11 @@ impl Link {
                 });
             } else {
                 self.state.update(|state| {
+                    // Consent withdrawn while the upload ran: the queued
+                    // deletion goes next, and nothing is recorded as sent.
+                    if state.profiles_deleted_here.contains(&profile.person_id) {
+                        return;
+                    }
                     let entry = state.profiles.entry(profile.person_id).or_default();
                     entry.uploaded_hash = Some(hash);
                     entry.revision = Some(answer.revision);
@@ -480,6 +485,10 @@ impl Link {
         self.local.save_person(person).await.map_err(local_error)?;
         let hash = profile.content_hash();
         self.state.update(|state| {
+            // Withdrawn here while the profile came down: June deletes it next.
+            if state.profiles_deleted_here.contains(&profile.person_id) {
+                return;
+            }
             let entry = state.profiles.entry(profile.person_id).or_default();
             entry.consent = Some(profile.consent.clone());
             entry.uploaded_hash = Some(hash);

@@ -57,6 +57,7 @@ struct Running {
     destination: Arc<JuneDestination>,
     stop: Arc<Notify>,
     session: Arc<Session>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 /// June mode.
@@ -201,7 +202,7 @@ impl JuneSync {
         let stop = Arc::new(Notify::new());
         let device_id = self.state.read(|state| state.device_id);
         let connect = (self.connector)(&endpoints, session.clone(), device_id);
-        self.runtime.spawn(link.clone().run(
+        let task = self.runtime.spawn(link.clone().run(
             connect,
             self.device.clone(),
             destination.clone(),
@@ -212,14 +213,21 @@ impl JuneSync {
             destination,
             stop,
             session,
+            task,
         });
     }
 
-    /// Stops the loop; the mode stays as the settings say.
-    pub fn stop(&self) {
-        if let Some(running) = self.running().take() {
+    /// Stops the loop and waits until it ended: a call under way is
+    /// dropped at its next wait, so nothing reaches June and nothing is
+    /// written to the state after this returns. The mode stays as the
+    /// settings say.
+    pub async fn stop(&self) {
+        let running = self.running().take();
+        if let Some(running) = running {
             running.stop.notify_one();
+            running.task.abort();
             running.link.disconnect();
+            let _ = running.task.await;
         }
     }
 
@@ -281,7 +289,7 @@ impl JuneSync {
         endpoint: Arc<dyn TokenEndpoint>,
         tokens: &crate::auth::Tokens,
     ) -> Result<Account, AuthError> {
-        self.stop();
+        self.stop().await;
         let session = Session::new(endpoint, self.secrets.clone());
         session.begin(tokens).await?;
         let account = tokens.user.clone().map_or_else(
@@ -342,7 +350,7 @@ impl JuneSync {
             .running()
             .as_ref()
             .map(|running| running.session.clone());
-        self.stop();
+        self.stop().await;
         match session {
             Some(session) => session.end().await?,
             None => {

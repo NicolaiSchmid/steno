@@ -41,11 +41,15 @@ struct Inner {
     signed_out: bool,
 }
 
+/// Runs before June answers a call to its path, outside June's lock.
+type Hook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// June's sync API in memory.
 #[derive(Clone)]
 pub struct FakeJune {
     inner: Arc<Mutex<Inner>>,
     version: Arc<watch::Sender<u64>>,
+    hook: Arc<Mutex<Option<Hook>>>,
 }
 
 impl Default for FakeJune {
@@ -60,6 +64,7 @@ impl FakeJune {
         FakeJune {
             inner: Arc::new(Mutex::new(Inner::default())),
             version: Arc::new(watch::channel(0).0),
+            hook: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -84,6 +89,12 @@ impl FakeJune {
             .into_iter()
             .filter(|call| call.path == path)
             .collect()
+    }
+
+    /// Runs `hook` with the path before every answer: a user acting while
+    /// a call is under way.
+    pub fn before_answer(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
     }
 
     /// The next calls fail with these errors, one each.
@@ -196,6 +207,14 @@ impl FakeJune {
 
     #[allow(clippy::too_many_lines)] // One arm per function, as the contract lists them.
     fn answer(&self, path: &str, args: &Value) -> Result<Value, CallError> {
+        let hook = self
+            .hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(path);
+        }
         let mut inner = self.lock();
         inner.calls.push(Call {
             path: path.to_owned(),

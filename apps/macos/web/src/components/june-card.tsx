@@ -10,6 +10,7 @@ import { send, useBridge } from "@/bridge/hooks";
 import {
 	Button,
 	Callout,
+	Disclosure,
 	FormCard,
 	FormRow,
 	FormValue,
@@ -78,6 +79,27 @@ function SignInButtons({ disabled }: { disabled: boolean }) {
 	);
 }
 
+/** A sign-in or sign-out that did not finish, with the original text folded away. */
+function OperationError({ june }: { june: JuneSettingsSnapshot }) {
+	if (!june.error) {
+		return null;
+	}
+	return (
+		<div className="flex flex-col gap-1.5 px-3 pb-3" data-testid="june-error">
+			<Callout
+				icon={<CircleAlertIcon aria-hidden="true" />}
+				title={june.error}
+				variant="destructive"
+			/>
+			{june.errorDetails ? (
+				<Disclosure data-testid="june-error-details">
+					{june.errorDetails}
+				</Disclosure>
+			) : null}
+		</div>
+	);
+}
+
 /**
  * June mode's account card, beside local mode: signed out it offers
  * "Sign in with June" and says what June would receive; signed in it shows
@@ -100,6 +122,7 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 					description="Send finished meetings to your June account and keep them in step there."
 					label="Sign in with June"
 				/>
+				<OperationError june={june} />
 				{june.signingIn ? (
 					<Callout
 						actions={
@@ -152,6 +175,7 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 				description={synced ?? "Not synced yet."}
 				label="Signed in"
 			/>
+			<OperationError june={june} />
 			{june.needsSignIn ? (
 				<Callout
 					data-testid="june-needs-sign-in"

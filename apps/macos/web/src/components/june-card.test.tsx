@@ -1,6 +1,8 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import type { JuneSettingsSnapshot } from "@/bridge/contract";
+import { loadFixtureSnapshots } from "@/bridge/mock-transport";
 import { callsTo, createBridgeHarness, renderWithBridge } from "@/test/bridge";
 import { ExportSection } from "@/windows/settings/export-section";
 import { JUNE_RECEIVES, lastSyncedLine } from "./june-card";
@@ -66,6 +68,22 @@ describe("June mode in Settings > Export", () => {
 				params: { personID: "00000000-0000-0000-0000-000000000033" },
 			},
 		]);
+	});
+
+	it("shows a sign-in that did not finish, with its details", async () => {
+		const snapshots = await loadFixtureSnapshots();
+		const harness = await createBridgeHarness("", {
+			"settings.june": {
+				...(snapshots["settings.june"] as JuneSettingsSnapshot),
+				error: "Steno could not sign in to June.",
+				errorDetails: "the sign-in did not finish within 5 minutes",
+			} satisfies JuneSettingsSnapshot,
+		});
+		renderWithBridge(<ExportSection />, harness);
+		expect(screen.getByTestId("june-error")).toHaveTextContent(
+			"Steno could not sign in to June.",
+		);
+		expect(screen.getByTestId("june-error-details")).toBeInTheDocument();
 	});
 
 	it("names the last sync only when there was one", () => {
