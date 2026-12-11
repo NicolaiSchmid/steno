@@ -764,3 +764,76 @@ async fn a_consent_withdrawn_while_another_profile_uploads_is_not_sent() {
     let sent = harness.june.calls_to(paths::PUT_PROFILE);
     assert_eq!(sent.len(), 1, "only the first went");
 }
+
+#[tokio::test]
+async fn consent_given_again_after_a_withdrawal_keeps_the_voice_here() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.push_profiles().await.unwrap();
+    harness.link.set_consent(ada.id, None);
+    harness.link.send_deletions().await.unwrap();
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness
+        .link
+        .pass(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    // June refuses the profile it holds a tombstone for; the voice stays.
+    assert!(
+        harness
+            .store
+            .person(ada.id)
+            .unwrap()
+            .unwrap()
+            .embedding
+            .is_some()
+    );
+    assert_eq!(harness.link.consent(ada.id), None);
+}
+
+#[tokio::test]
+async fn a_sync_as_another_account_forgets_the_previous_account_s_consents() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness.link.meeting_deleted_here(Uuid::from_u128(77));
+    harness.link.remember_account(steno_june::Account {
+        user_id: "user_previous".to_owned(),
+        email: None,
+        name: None,
+    });
+    let grace = harness.person(2, "Grace");
+    let report = harness
+        .link
+        .sync_once(
+            &DeviceInfo {
+                name: "cli".to_owned(),
+                platform: "linux".to_owned(),
+                app_version: "0".to_owned(),
+            },
+            &harness.destination,
+            &[],
+            &[(grace.id, ConsentKind::Confirmed)],
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.account.user_id, "user_1");
+    let sent: Vec<_> = harness
+        .june
+        .calls_to(paths::PUT_PROFILE)
+        .into_iter()
+        .map(|call| call.args["profile"]["personId"].clone())
+        .collect();
+    assert_eq!(sent, [serde_json::json!(id_string(grace.id))]);
+    assert_eq!(
+        harness.june.calls_to(paths::DELETE_MEETING),
+        [] as [steno_june::testing::Call; 0]
+    );
+}

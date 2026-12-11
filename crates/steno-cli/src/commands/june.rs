@@ -133,9 +133,6 @@ impl Sync {
         );
         let api = self.connection.api(link.device_id()).await?;
         link.connected(api);
-        for (person_id, kind) in consents {
-            link.set_consent(person_id, Some(kind));
-        }
         let destination = JuneDestination::new(link.clone());
         let device = DeviceInfo {
             name: "steno june sync".to_owned(),
@@ -143,7 +140,7 @@ impl Sync {
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
         };
         let report = link
-            .sync_once(&device, &destination, &self.meetings)
+            .sync_once(&device, &destination, &self.meetings, &consents)
             .await
             .map_err(Failure::runtime)?;
         let delivered: Vec<_> = report

@@ -148,6 +148,11 @@ impl Link {
         self.state.get()
     }
 
+    /// Records the account the state belongs to, as a sign-in does.
+    pub fn remember_account(&self, account: crate::transport::Account) {
+        self.state.update(|state| state.account = Some(account));
+    }
+
     /// The deployment this link syncs with.
     #[must_use]
     pub fn deployment(&self) -> &str {
@@ -443,9 +448,14 @@ impl Link {
             }
             let answer = api.put_profile(&profile).await?;
             if answer.status == PutStatus::Deleted {
+                // June keeps a tombstone for this person and refuses the
+                // profile: the consent goes, the voice stays here. A
+                // deletion made in June arrives through `changes` and
+                // removes the voice there; a tombstone of this computer's
+                // own withdrawal must not.
+                tracing::info!("June refused a voice profile it deleted before");
                 self.state.update(|state| {
                     state.profiles.remove(&profile.person_id);
-                    state.profiles_deleted_in_june.insert(profile.person_id);
                 });
             } else {
                 self.state.update(|state| {
@@ -611,7 +621,8 @@ impl Link {
     }
 
     /// One pass outside the loop, for `steno june sync`: registers the
-    /// device, reads the account, applies `changes` once, sends the
+    /// device, reads the account (another account than the state's starts
+    /// fresh), records `consents`, applies `changes` once, sends the
     /// deletions and profiles, then delivers `meetings` (each one ready
     /// meeting, its June row saved as the coordinator would) and the
     /// backlog.
@@ -620,12 +631,33 @@ impl Link {
         device: &DeviceInfo,
         destination: &JuneDestination,
         meetings: &[Uuid],
+        consents: &[(Uuid, ConsentKind)],
     ) -> Result<SyncReport, CallError> {
         let api = self.api()?;
         api.register_device(device).await?;
         let account = api.whoami().await?;
-        self.state
-            .update(|state| state.account = Some(account.clone()));
+        // Another account than the state remembers: its consents, queued
+        // deletions and delivery rows belong to the previous one.
+        let switched = self.state.update(|state| {
+            let switched = state
+                .account
+                .as_ref()
+                .is_some_and(|previous| previous.user_id != account.user_id);
+            if switched {
+                state.sign_out();
+            }
+            state.account = Some(account.clone());
+            switched
+        });
+        if switched {
+            self.local
+                .forget_june_deliveries()
+                .await
+                .map_err(local_error)?;
+        }
+        for &(person_id, kind) in consents {
+            self.set_consent(person_id, Some(kind));
+        }
         let changes = api.changes().await?;
         self.apply_changes(&changes).await?;
         let mut delivered = Vec::new();
