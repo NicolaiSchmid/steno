@@ -1711,7 +1711,8 @@ mod tests {
         let mut meeting = steno_core::testing::sample_data::meeting();
         meeting.state = steno_core::MeetingState::Ready;
         app.store.save_meeting(&meeting).unwrap();
-        let destination = steno_adapters::DeliveryCoordinator::destinations_for(&settings).remove(0);
+        let destination =
+            steno_adapters::DeliveryCoordinator::destinations_for(&settings).remove(0);
         app.store
             .save_delivery(&steno_core::Delivery {
                 id: steno_core::Delivery::id_for(meeting.id, destination.id()),
