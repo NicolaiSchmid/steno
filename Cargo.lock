@@ -5432,6 +5432,7 @@ dependencies = [
  "steno-diarize",
  "steno-handover",
  "steno-host",
+ "steno-june",
  "steno-llm",
  "steno-pipeline",
  "steno-services",

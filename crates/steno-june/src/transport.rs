@@ -55,8 +55,58 @@ pub trait Transport: Send + Sync {
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The official Convex client, authenticated through a [`TokenSource`].
+///
+/// The client answers a refused token by reconnecting and asking the
+/// source again with `force`, forever, and a call waits meanwhile; it
+/// never fails. So the transport counts the forced asks since the last
+/// call that went through: a call still waiting after
+/// [`AUTH_REFUSALS`] of them is [`CallError::Unauthenticated`], not
+/// unreachable, as soon as the count is reached. While the network is down
+/// no connection opens, nothing is asked, and a timeout stays
+/// [`CallError::Unreachable`].
 pub struct ConvexTransport {
     client: ConvexClient,
+    refusals: Arc<Refusals>,
+}
+
+/// Forced token asks within [`REFUSAL_WINDOW`], without a call going
+/// through, that count as June refusing the sign-in. A refused token
+/// brings one every second or so; a reconnect after a network blip brings
+/// one too, but not three in that window.
+pub const AUTH_REFUSALS: usize = 3;
+pub const REFUSAL_WINDOW: Duration = Duration::from_secs(20);
+
+/// When the token source was last asked with `force`.
+#[derive(Default)]
+struct Refusals(std::sync::Mutex<std::collections::VecDeque<tokio::time::Instant>>);
+
+impl Refusals {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<tokio::time::Instant>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn record(&self) {
+        let mut asks = self.lock();
+        asks.push_back(tokio::time::Instant::now());
+        while asks.len() > AUTH_REFUSALS {
+            asks.pop_front();
+        }
+    }
+
+    fn clear(&self) {
+        self.lock().clear();
+    }
+
+    /// The forced asks within the window.
+    fn recent(&self) -> usize {
+        let now = tokio::time::Instant::now();
+        self.lock()
+            .iter()
+            .filter(|at| now.duration_since(**at) <= REFUSAL_WINDOW)
+            .count()
+    }
 }
 
 impl ConvexTransport {
@@ -77,9 +127,14 @@ impl ConvexTransport {
         .await
         .map_err(|_| CallError::Unreachable("no answer from June's server".to_owned()))?
         .map_err(|error| CallError::Unreachable(format!("{error:#}")))?;
+        let refusals = Arc::new(Refusals::default());
+        let counter = refusals.clone();
         client
             .set_auth_callback(Some(Box::new(move |force| {
                 let tokens = tokens.clone();
+                if force {
+                    counter.record();
+                }
                 Box::pin(async move {
                     match tokens.access_token(force).await {
                         Ok(token) => Ok(AuthenticationToken::User(token)),
@@ -91,7 +146,49 @@ impl ConvexTransport {
                 })
             })))
             .await;
-        Ok(ConvexTransport { client })
+        Ok(ConvexTransport { client, refusals })
+    }
+
+    fn refused(&self) -> usize {
+        self.refusals.recent()
+    }
+
+    /// Waits for `call` at most [`CALL_TIMEOUT`], and no longer than it
+    /// takes Convex to refuse the token [`AUTH_REFUSALS`] times.
+    async fn wait<T>(
+        &self,
+        path: &str,
+        call: impl std::future::Future<Output = anyhow::Result<T>>,
+    ) -> Result<T, CallError> {
+        let deadline = tokio::time::Instant::now() + CALL_TIMEOUT;
+        let mut call = std::pin::pin!(call);
+        loop {
+            match tokio::time::timeout(Duration::from_millis(250), &mut call).await {
+                Ok(result) => {
+                    return result.map_err(|error| CallError::Unreachable(format!("{error:#}")));
+                }
+                Err(_) if self.refused() >= AUTH_REFUSALS => {
+                    return Err(CallError::Unauthenticated);
+                }
+                Err(_) if tokio::time::Instant::now() >= deadline => {
+                    return Err(timeout_error(self.refused(), path));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// A call went through: the token was accepted.
+    fn answered(&self) {
+        self.refusals.clear();
+    }
+}
+
+fn timeout_error(refusals: usize, path: &str) -> CallError {
+    if refusals >= AUTH_REFUSALS {
+        CallError::Unauthenticated
+    } else {
+        CallError::Unreachable(format!("{path} did not answer"))
     }
 }
 
@@ -158,31 +255,29 @@ impl Transport for ConvexTransport {
     async fn query(&self, path: &str, args: Value) -> Result<Value, CallError> {
         let args = convex_args(args)?;
         let mut client = self.client.clone();
-        let result = tokio::time::timeout(CALL_TIMEOUT, client.query(path, args))
-            .await
-            .map_err(|_| CallError::Unreachable(format!("{path} did not answer")))?
-            .map_err(|error| CallError::Unreachable(format!("{error:#}")))?;
+        let result = self.wait(path, client.query(path, args)).await?;
+        self.answered();
         function_result(result)
     }
 
     async fn mutation(&self, path: &str, args: Value) -> Result<Value, CallError> {
         let args = convex_args(args)?;
         let mut client = self.client.clone();
-        let result = tokio::time::timeout(CALL_TIMEOUT, client.mutation(path, args))
-            .await
-            .map_err(|_| CallError::Unreachable(format!("{path} did not answer")))?
-            .map_err(|error| CallError::Unreachable(format!("{error:#}")))?;
+        let result = self.wait(path, client.mutation(path, args)).await?;
+        self.answered();
         function_result(result)
     }
 
     async fn subscribe(&self, path: &str, args: Value) -> Result<Results, CallError> {
         let args = convex_args(args)?;
         let mut client = self.client.clone();
-        let subscription = tokio::time::timeout(CALL_TIMEOUT, client.subscribe(path, args))
-            .await
-            .map_err(|_| CallError::Unreachable(format!("{path} did not answer")))?
-            .map_err(|error| CallError::Unreachable(format!("{error:#}")))?;
-        Ok(Box::pin(subscription.map(function_result)))
+        let subscription = self.wait(path, client.subscribe(path, args)).await?;
+        let refusals = self.refusals.clone();
+        Ok(Box::pin(subscription.map(move |result| {
+            // A result came through an authenticated connection.
+            refusals.clear();
+            function_result(result)
+        })))
     }
 }
 
@@ -398,6 +493,16 @@ mod tests {
                 None
             ),
             CallError::Refused("Uncaught Error: meeting too large".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_timeout_after_refused_tokens_is_a_refused_sign_in() {
+        assert!(timeout_error(0, "p").is_transient());
+        assert!(timeout_error(AUTH_REFUSALS - 1, "p").is_transient());
+        assert_eq!(
+            timeout_error(AUTH_REFUSALS, "p"),
+            CallError::Unauthenticated
         );
     }
 

@@ -27,6 +27,8 @@ steno-core = { path = "../steno-core", features = ["testing"] }
 steno-diarize = { path = "../steno-diarize", default-features = false, features = ["onnx"] }
 steno-handover = { path = "../steno-handover" }
 steno-host = { path = "../steno-host" }
+# `steno june`: the sync against a Convex deployment and a test token.
+steno-june = { path = "../steno-june" }
 steno-llm = { path = "../steno-llm" }
 steno-pipeline = { path = "../steno-pipeline" }
 steno-services = { path = "../steno-services" }

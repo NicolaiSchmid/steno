@@ -118,6 +118,12 @@ impl FileStateStore {
         }
     }
 
+    /// The state at `path`.
+    #[must_use]
+    pub fn at(path: PathBuf) -> Self {
+        FileStateStore { path }
+    }
+
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path

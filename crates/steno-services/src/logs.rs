@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::MakeWriter;
 
-/// The shell's log filter when `RUST_LOG` is unset.
-pub const LOG_FILTER: &str = "warn";
+/// The shell's log filter when `RUST_LOG` is unset. The Convex client
+/// logs every reconnect at `error` while June is unreachable; June mode
+/// reports the sync's own outcome (`steno-june`), so its lines stay out.
+pub const LOG_FILTER: &str = "warn,convex=off";
 
 /// The lines the queue holds before it drops new ones: a few seconds of
 /// `RUST_LOG=debug` at its busiest.

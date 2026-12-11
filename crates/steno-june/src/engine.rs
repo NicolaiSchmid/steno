@@ -490,6 +490,52 @@ impl Link {
 
     // ─── Meetings ──────────────────────────────────────────────────────
 
+    /// Delivers one ready meeting through `destination` as the delivery
+    /// coordinator does and saves its June row (unless the meeting was
+    /// deleted meanwhile). `None` when the meeting is not ready; else the
+    /// call's outcome, a failure kept in the row.
+    async fn deliver_one(
+        &self,
+        destination: &JuneDestination,
+        meeting_id: Uuid,
+    ) -> Result<Option<Result<(), CallError>>, CallError> {
+        let Some(export) = self.local.export(meeting_id).await.map_err(local_error)? else {
+            return Ok(None);
+        };
+        let receipt = self
+            .local
+            .june_delivery(meeting_id)
+            .await
+            .map_err(local_error)?
+            .and_then(|row| row.receipt);
+        let mut delivery = Delivery {
+            id: Delivery::id_for(meeting_id, DESTINATION_ID),
+            meeting_id,
+            destination_id: DESTINATION_ID.to_owned(),
+            status: DeliveryStatus::Pending,
+            last_attempt_at: Some((self.now)()),
+            receipt: receipt.clone(),
+        };
+        let outcome = match destination.deliver(&export, receipt.as_ref()).await {
+            Ok(receipt) => {
+                delivery.receipt = Some(receipt);
+                delivery.status = DeliveryStatus::Delivered;
+                Ok(())
+            }
+            Err(error) => {
+                delivery.status = DeliveryStatus::Failed(error.to_string());
+                Err(error
+                    .downcast_ref::<CallError>()
+                    .cloned()
+                    .unwrap_or_else(|| CallError::Refused(error.to_string())))
+            }
+        };
+        if !self.state.read(|state| state.is_deleted(meeting_id)) {
+            let _ = self.local.save_delivery(delivery).await;
+        }
+        Ok(Some(outcome))
+    }
+
     /// Delivers the June rows still owed, through `destination`, as the
     /// delivery coordinator would, and saves each row.
     pub async fn redeliver(
@@ -505,39 +551,10 @@ impl Link {
             .map_err(local_error)?;
         let mut first_error = None;
         for meeting_id in backlog {
-            let Some(export) = self.local.export(meeting_id).await.map_err(local_error)? else {
-                continue;
-            };
-            let previous = self
-                .local
-                .june_delivery(meeting_id)
-                .await
-                .map_err(local_error)?;
-            let receipt = previous.as_ref().and_then(|row| row.receipt.clone());
-            let mut delivery = Delivery {
-                id: Delivery::id_for(meeting_id, DESTINATION_ID),
-                meeting_id,
-                destination_id: DESTINATION_ID.to_owned(),
-                status: DeliveryStatus::Pending,
-                last_attempt_at: Some((self.now)()),
-                receipt: receipt.clone(),
-            };
-            match destination.deliver(&export, receipt.as_ref()).await {
-                Ok(receipt) => {
-                    delivery.receipt = Some(receipt);
-                    delivery.status = DeliveryStatus::Delivered;
-                }
-                Err(error) => {
-                    delivery.status = DeliveryStatus::Failed(error.to_string());
-                    if let Some(call) = error.downcast_ref::<CallError>()
-                        && (call.is_transient() || *call == CallError::Unauthenticated)
-                    {
-                        first_error.get_or_insert_with(|| call.clone());
-                    }
-                }
-            }
-            if !self.state.read(|state| state.is_deleted(meeting_id)) {
-                let _ = self.local.save_delivery(delivery).await;
+            if let Some(Err(error)) = self.deliver_one(destination, meeting_id).await?
+                && (error.is_transient() || error == CallError::Unauthenticated)
+            {
+                first_error.get_or_insert(error);
             }
         }
         first_error.map_or(Ok(()), Err)
@@ -553,6 +570,44 @@ impl Link {
         self.finish_deletions_in_june().await?;
         self.push_profiles().await?;
         self.redeliver(destination, retry_after).await
+    }
+
+    /// One pass outside the loop, for `steno june sync`: registers the
+    /// device, reads the account, applies `changes` once, sends the
+    /// deletions and profiles, then delivers `meetings` (each one ready
+    /// meeting, its June row saved as the coordinator would) and the
+    /// backlog.
+    pub async fn sync_once(
+        &self,
+        device: &DeviceInfo,
+        destination: &JuneDestination,
+        meetings: &[Uuid],
+    ) -> Result<SyncReport, CallError> {
+        let api = self.api()?;
+        api.register_device(device).await?;
+        let account = api.whoami().await?;
+        self.state
+            .update(|state| state.account = Some(account.clone()));
+        let changes = api.changes().await?;
+        self.apply_changes(&changes).await?;
+        let mut delivered = Vec::new();
+        for &meeting_id in meetings {
+            let outcome = self
+                .deliver_one(destination, meeting_id)
+                .await?
+                .ok_or_else(|| {
+                    CallError::Refused(format!("{meeting_id} is not a ready meeting"))
+                })?;
+            delivered.push((meeting_id, outcome.err().map(|error| error.to_string())));
+        }
+        self.pass(destination, FAILED_ROW_RETRY).await?;
+        self.record(&Ok(()));
+        Ok(SyncReport {
+            account,
+            changes,
+            delivered,
+            state: self.state.get(),
+        })
     }
 
     // ─── The loop ──────────────────────────────────────────────────────
@@ -649,6 +704,16 @@ fn is_deleted(change: &&Change) -> bool {
 #[allow(clippy::needless_pass_by_value)]
 fn local_error(error: steno_core::protocols::BoxError) -> CallError {
     CallError::Refused(format!("this computer's library: {error}"))
+}
+
+/// What [`Link::sync_once`] saw and left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncReport {
+    pub account: crate::transport::Account,
+    pub changes: Changes,
+    /// Each meeting asked for, with why it failed, if it did.
+    pub delivered: Vec<(Uuid, Option<String>)>,
+    pub state: crate::state::SyncState,
 }
 
 /// Opens a connection to June for the loop.
