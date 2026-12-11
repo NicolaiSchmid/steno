@@ -41,8 +41,9 @@ struct Inner {
     signed_out: bool,
 }
 
-/// Runs before June answers a call to its path, outside June's lock.
-type Hook = Arc<dyn Fn(&str) + Send + Sync>;
+/// Runs before June answers a call, with its path and arguments, outside
+/// June's lock.
+type Hook = Arc<dyn Fn(&str, &Value) + Send + Sync>;
 
 /// June's sync API in memory.
 #[derive(Clone)]
@@ -91,9 +92,9 @@ impl FakeJune {
             .collect()
     }
 
-    /// Runs `hook` with the path before every answer: a user acting while
+    /// Runs `hook` with the path and arguments before every answer: a user acting while
     /// a call is under way.
-    pub fn before_answer(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+    pub fn before_answer(&self, hook: impl Fn(&str, &Value) + Send + Sync + 'static) {
         *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
     }
 
@@ -213,7 +214,7 @@ impl FakeJune {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         if let Some(hook) = hook {
-            hook(path);
+            hook(path, args);
         }
         let mut inner = self.lock();
         inner.calls.push(Call {

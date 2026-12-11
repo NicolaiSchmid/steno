@@ -194,8 +194,10 @@ impl SharedState {
             store,
             state: Mutex::new(state),
         };
-        // A new device id is written at once, so it stays the same.
-        shared.update(|_| ());
+        // Written at once, so a new device id stays the same.
+        if let Err(error) = shared.store.save(&shared.lock()) {
+            tracing::warn!("June sync state could not be saved: {error}");
+        }
         shared
     }
 
@@ -266,6 +268,22 @@ mod tests {
         assert_eq!(again.get(), first.get());
         assert_eq!(again.get().device_id, device);
         assert!(again.get().is_deleted(meeting));
+    }
+
+    #[test]
+    fn a_new_device_id_is_written_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = SharedState::new(Box::new(FileStateStore::in_support_directory(
+            folder.path(),
+        )))
+        .get()
+        .device_id;
+        let again = SharedState::new(Box::new(FileStateStore::in_support_directory(
+            folder.path(),
+        )))
+        .get()
+        .device_id;
+        assert_eq!(first, again);
     }
 
     #[test]

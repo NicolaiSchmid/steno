@@ -429,6 +429,18 @@ impl Link {
         }
         let api = self.api()?;
         for (profile, hash) in due {
+            // The consent as it is now: one withdrawn while an earlier
+            // profile was uploading is not sent.
+            let consented = self.state.read(|state| {
+                !state.profiles_deleted_here.contains(&profile.person_id)
+                    && state
+                        .profiles
+                        .get(&profile.person_id)
+                        .is_some_and(|entry| entry.consent.is_some())
+            });
+            if !consented {
+                continue;
+            }
             let answer = api.put_profile(&profile).await?;
             if answer.status == PutStatus::Deleted {
                 self.state.update(|state| {

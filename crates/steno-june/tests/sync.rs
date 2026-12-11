@@ -691,7 +691,7 @@ async fn consent_withdrawn_during_the_upload_still_deletes_the_profile_in_june()
         .set_consent(ada.id, Some(ConsentKind::Confirmed));
     let link = harness.link.clone();
     let person = ada.id;
-    harness.june.before_answer(move |path| {
+    harness.june.before_answer(move |path, _| {
         if path == paths::PUT_PROFILE {
             link.set_consent(person, None);
         }
@@ -715,7 +715,7 @@ async fn closing_waits_for_a_delivery_under_way_and_refuses_the_next() {
     let harness = Arc::new(harness());
     let first = harness.meeting(1);
     let second = harness.meeting(2);
-    harness.june.before_answer(|path| {
+    harness.june.before_answer(|path, _| {
         if path == paths::PUT_MEETING {
             std::thread::sleep(Duration::from_millis(300));
         }
@@ -734,4 +734,33 @@ async fn closing_waits_for_a_delivery_under_way_and_refuses_the_next() {
         "failed: June could not be reached: Steno is signed out of June"
     );
     assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 1);
+}
+
+#[tokio::test]
+async fn a_consent_withdrawn_while_another_profile_uploads_is_not_sent() {
+    let harness = harness();
+    let ada = harness.person(1, "Ada");
+    let grace = harness.person(2, "Grace");
+    harness
+        .link
+        .set_consent(ada.id, Some(ConsentKind::Confirmed));
+    harness
+        .link
+        .set_consent(grace.id, Some(ConsentKind::Confirmed));
+    let link = harness.link.clone();
+    let ada_id = id_string(ada.id);
+    // While the first upload runs, the other person's consent goes.
+    harness.june.before_answer(move |path, args| {
+        if path == paths::PUT_PROFILE {
+            let other = if args["profile"]["personId"] == ada_id.as_str() {
+                grace.id
+            } else {
+                ada.id
+            };
+            link.set_consent(other, None);
+        }
+    });
+    harness.link.push_profiles().await.unwrap();
+    let sent = harness.june.calls_to(paths::PUT_PROFILE);
+    assert_eq!(sent.len(), 1, "only the first went");
 }
