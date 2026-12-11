@@ -38,6 +38,9 @@ pub struct JuneStatus {
     pub sync: SyncStatus,
     /// The deployment signed in to.
     pub deployment: Option<String>,
+    /// Moves whenever a consent or a profile's sync state changes, so the
+    /// settings reload the voice rows the loop changed in the background.
+    pub profiles_fingerprint: u64,
 }
 
 /// One person with a voice, for the consent question.
@@ -447,6 +450,13 @@ impl JuneSync {
                 .map(|running| running.link.status())
                 .unwrap_or_default(),
             deployment: settings.and_then(|settings| settings.june.map(|june| june.convex_url)),
+            profiles_fingerprint: self.state.read(|state| {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                state.profiles.hash(&mut hasher);
+                state.profiles_deleted_here.hash(&mut hasher);
+                hasher.finish()
+            }),
         }
     }
 

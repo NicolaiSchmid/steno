@@ -17,7 +17,7 @@ use crate::transport::Account;
 use crate::wire::Consent;
 
 /// One profile's sync state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileState {
     /// The recorded consent; without one the profile stays on the computer.

@@ -128,6 +128,7 @@ impl June for HostJune {
             needs_sign_in: status.sync.needs_sign_in,
             last_synced_at: status.sync.last_synced_at,
             sync_error: status.sync.last_error,
+            voices_revision: status.profiles_fingerprint,
         }
     }
 

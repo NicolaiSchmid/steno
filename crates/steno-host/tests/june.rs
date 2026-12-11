@@ -137,3 +137,29 @@ fn a_meeting_deleted_here_is_reported_to_june() {
         [meeting]
     );
 }
+
+/// A consent the sync changed in the background reaches Settings on the
+/// next pass, with no store change.
+#[test]
+fn voices_follow_the_sync_s_consents() {
+    let harness = Harness::builder()
+        .with_june()
+        .seed(|_, fakes| {
+            let june = fakes.june.as_ref().unwrap();
+            june.state.lock().unwrap().signed_in = true;
+            *june.voices.lock().unwrap() = vec![JuneVoice {
+                person_id: uuid(0x34),
+                name: "Lena".to_owned(),
+                is_me: false,
+                consent: Some(JuneConsentKind::Confirmed),
+                in_june: true,
+            }];
+        })
+        .build();
+    let june = harness.fakes.june.clone().unwrap();
+    june.voices.lock().unwrap()[0].consent = None;
+    june.state.lock().unwrap().voices_revision = 1;
+    harness.host.reload_pass();
+    let snapshot = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
+    assert!(snapshot["profiles"][0].get("consent").is_none());
+}

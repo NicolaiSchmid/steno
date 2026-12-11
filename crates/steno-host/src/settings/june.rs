@@ -29,6 +29,9 @@ impl JuneSettingsViewModel {
         };
         let state = june.state();
         let changed = state != self.state;
+        if state.voices_revision != self.state.voices_revision {
+            self.voices = june.voices();
+        }
         self.state = state;
         changed
     }

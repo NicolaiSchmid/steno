@@ -604,6 +604,9 @@ pub struct JuneState {
     pub needs_sign_in: bool,
     pub last_synced_at: Option<DateTime<Utc>>,
     pub sync_error: Option<String>,
+    /// Moves when consents or the profiles' sync state change: the voice
+    /// rows are read again.
+    pub voices_revision: u64,
 }
 
 /// One person with a voice and their consent.

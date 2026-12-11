@@ -707,6 +707,7 @@ fn settings_june_signed_in() {
                 needs_sign_in: false,
                 last_synced_at: Some(date("2026-09-29T12:50:00.000Z")),
                 sync_error: Some("June could not be reached: connection refused".to_owned()),
+                voices_revision: 0,
             };
             *june.voices.lock().unwrap() = vec![
                 steno_host::services::JuneVoice {
