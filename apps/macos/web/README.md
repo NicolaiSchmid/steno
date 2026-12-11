@@ -54,7 +54,11 @@ with its details, a login item awaiting approval, an update available),
 `download-failed`, `summaries-connected`, `summaries-failed`, `codex-consent`,
 `codex` (from `settings.summaries.codex`), `export-on`, `pairing` (from
 `settings.iphone.pairing`), `phone-unavailable` and `phone-waiting` (from
-`settings.iphone.waiting`: Try again and Pair again). For onboarding:
+`settings.iphone.waiting`: Try again and Pair again). June mode, which only
+the Rust host offers, appears only with `june-signed-out` (the sign-in card
+in Export, from `settings.june`) or `june-signed-in` (an account, a sync
+error and the consent per voice, from `settings.june.signedIn`); without
+them the mock is a host without June. For onboarding:
 `onboarding-unknown` (a fresh install), `onboarding-waits-for-recording`
 (the system audio test refused while Steno records), `onboarding-denied`,
 `onboarding-granted` (Continue instead of Later), `onboarding-setup` (page 2 from

@@ -7,6 +7,7 @@ import {
 import type { ExportSettingsSnapshot } from "@/bridge/contract";
 import { send, useBridge, useSnapshot } from "@/bridge/hooks";
 import { DraftField } from "@/components/draft-field";
+import { JuneAccountCard, JuneVoiceProfilesCard } from "@/components/june-card";
 import {
 	Button,
 	Callout,
@@ -43,12 +44,14 @@ export function exportStatus(
 }
 
 /**
- * Export: the Obsidian switch, the vault, the people folder, the task tag
+ * Export: June mode's card where the host offers it (`settings.june`),
+ * then the Obsidian switch, the vault, the people folder, the task tag
  * and whether the recording is copied along; then what exporting amounts to.
  */
 export function ExportSection() {
 	const client = useBridge();
 	const exportSettings = useSnapshot("settings.export");
+	const june = useSnapshot("settings.june");
 	if (!exportSettings) {
 		return <SectionPage id="export" />;
 	}
@@ -68,6 +71,8 @@ export function ExportSection() {
 			errorDetails={exportSettings.errorDetails}
 			id="export"
 		>
+			{june ? <JuneAccountCard june={june} /> : null}
+			{june ? <JuneVoiceProfilesCard june={june} /> : null}
 			<FormCard
 				footer={
 					exportSettings.enabled
