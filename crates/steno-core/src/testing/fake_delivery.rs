@@ -93,6 +93,7 @@ impl Destination for FakeDestination {
             }],
             renderer_version: Self::RENDERER_VERSION,
             warnings: Vec::new(),
+            remote: None,
         })
     }
 }

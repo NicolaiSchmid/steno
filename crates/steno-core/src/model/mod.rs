@@ -30,6 +30,7 @@ pub use audio_buffer::{AudioBuffer16k, AudioDamage};
 pub use calendar::{CALENDAR_LOOKAHEAD, CalendarAttendee, CalendarEvent, pick_event};
 pub use delivery::{
     DeliveredFile, Delivery, DeliveryReceipt, DeliveryStatus, DeliveryStatusKind, FileOwnership,
+    RemoteItem,
 };
 pub use derived_uuid::{derived_uuid, me_speaker_id, room_speaker_id};
 pub use events::{MeetingEvent, MeetingOperation, ProcessingProgress};
@@ -50,7 +51,7 @@ pub use people::{
     SpeakerAssignmentKind, SpeakerMatch, SpeakerNameSuggestion, TimeRange, VoiceStrength,
     fold_name,
 };
-pub use settings::{LlmProvider, ObsidianSettings, Settings};
+pub use settings::{JuneSettings, LlmProvider, ObsidianSettings, Settings};
 pub use speech::{
     ClusterChunk, DiarizationResult, RawSegment, SpeakerCluster, SpeakerTurn, TimedWord, WordTiming,
 };
