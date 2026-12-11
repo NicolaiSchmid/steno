@@ -296,9 +296,10 @@ impl JuneSync {
             () = cancel.notified() => return Err(AuthError::Cancelled),
         };
         let endpoint = (self.token_endpoint)(endpoints)?;
-        let tokens = endpoint
-            .exchange_code(&code, &pkce.verifier, &redirect_uri)
-            .await?;
+        let tokens = tokio::select! {
+            tokens = endpoint.exchange_code(&code, &pkce.verifier, &redirect_uri) => tokens?,
+            () = cancel.notified() => return Err(AuthError::Cancelled),
+        };
         let lifecycle = self.lifecycle.lock().await;
         if *lifecycle != generation {
             // Signed out while the browser was open: this sign-in is void.
@@ -352,7 +353,7 @@ impl JuneSync {
             })
             .await
             .map_err(|error| AuthError::Storage(error.to_string()))?;
-        let switched = self.state.update(|state| {
+        let fresh = self.state.update(|state| {
             let switched = state
                 .account
                 .as_ref()
@@ -360,12 +361,16 @@ impl JuneSync {
             if switched {
                 state.sign_out();
             }
+            let fresh = switched || state.account.is_none();
             state.account = Some(account.clone());
-            switched
+            fresh
         });
-        if switched {
-            // Another account: nothing it holds was delivered by this
-            // computer, so every meeting goes to it afresh.
+        if fresh {
+            // A new sign-in or another account: no June row from before
+            // belongs to it (a delivery that ended after the last sign-out
+            // may have left one), so nothing is retried or taken as
+            // delivered; meetings go to it afresh. Signing in again as the
+            // same account keeps the rows.
             self.local
                 .forget_june_deliveries()
                 .await
