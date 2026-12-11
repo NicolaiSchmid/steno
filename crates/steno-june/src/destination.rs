@@ -59,6 +59,12 @@ impl JuneDestination {
     }
 
     async fn put(&self, meeting: &serde_json::Value) -> Result<crate::wire::PutAnswer, CallError> {
+        // Held for every try, so sign-out waits for this call to end.
+        let Some(_permit) = self.link.call_permit().await else {
+            return Err(CallError::Unreachable(
+                "Steno is signed out of June".to_owned(),
+            ));
+        };
         let mut waits = self.retry.waits.iter();
         loop {
             let outcome = match self.link.api() {

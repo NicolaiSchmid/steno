@@ -707,3 +707,31 @@ async fn consent_withdrawn_during_the_upload_still_deletes_the_profile_in_june()
     harness.link.push_profiles().await.unwrap();
     assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
 }
+
+/// Sign-out closes the link: a delivery under way finishes first, and the
+/// next one makes no call.
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_waits_for_a_delivery_under_way_and_refuses_the_next() {
+    let harness = Arc::new(harness());
+    let first = harness.meeting(1);
+    let second = harness.meeting(2);
+    harness.june.before_answer(|path| {
+        if path == paths::PUT_MEETING {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+    let delivering = tokio::spawn({
+        let harness = harness.clone();
+        async move { harness.deliver(first.id).await }
+    });
+    wait_for(|| !harness.june.calls_to(paths::PUT_MEETING).is_empty()).await;
+    harness.link.close().await;
+    assert!(delivering.is_finished(), "close waited for the call");
+    assert_eq!(status(&delivering.await.unwrap()), "Delivered");
+    let refused = harness.deliver(second.id).await;
+    assert_eq!(
+        status(&refused),
+        "failed: June could not be reached: Steno is signed out of June"
+    );
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 1);
+}

@@ -102,6 +102,9 @@ pub struct Link {
     pub(crate) poke: Notify,
     status: Mutex<SyncStatus>,
     now: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    /// Open until sign-out: every call the destination makes holds a read
+    /// guard, so [`Link::close`] waits for the calls under way.
+    calls: tokio::sync::RwLock<bool>,
 }
 
 impl Link {
@@ -129,6 +132,7 @@ impl Link {
             poke: Notify::new(),
             status: Mutex::new(SyncStatus::default()),
             now,
+            calls: tokio::sync::RwLock::new(true),
         })
     }
 
@@ -162,6 +166,19 @@ impl Link {
     /// Takes the API of a new connection.
     pub fn connected(&self, api: JuneApi) {
         *self.api.write().unwrap_or_else(PoisonError::into_inner) = Some(api);
+    }
+
+    /// Waits for the destination's calls under way, then refuses new ones:
+    /// after this returns nothing of this link reaches June.
+    pub async fn close(&self) {
+        *self.calls.write().await = false;
+        self.disconnect();
+    }
+
+    /// A destination call's permit; `None` once [`Link::close`] ran.
+    pub(crate) async fn call_permit(&self) -> Option<tokio::sync::RwLockReadGuard<'_, bool>> {
+        let permit = self.calls.read().await;
+        (*permit).then_some(permit)
     }
 
     /// Drops the connection: sign-out.

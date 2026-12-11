@@ -226,8 +226,10 @@ impl JuneSync {
         if let Some(running) = running {
             running.stop.notify_one();
             running.task.abort();
-            running.link.disconnect();
             let _ = running.task.await;
+            // A pipeline delivery may still be sending through the
+            // destination: wait for it, and refuse the next.
+            running.link.close().await;
         }
     }
 
@@ -316,16 +318,25 @@ impl JuneSync {
             })
             .await
             .map_err(|error| AuthError::Storage(error.to_string()))?;
-        self.state.update(|state| {
-            if state
+        let switched = self.state.update(|state| {
+            let switched = state
                 .account
                 .as_ref()
-                .is_some_and(|previous| previous.user_id != account.user_id)
-            {
+                .is_some_and(|previous| previous.user_id != account.user_id);
+            if switched {
                 state.sign_out();
             }
             state.account = Some(account.clone());
+            switched
         });
+        if switched {
+            // Another account: nothing it holds was delivered by this
+            // computer, so every meeting goes to it afresh.
+            self.local
+                .forget_june_deliveries()
+                .await
+                .map_err(|error| AuthError::Storage(error.to_string()))?;
+        }
         self.start();
         Ok(account)
     }
