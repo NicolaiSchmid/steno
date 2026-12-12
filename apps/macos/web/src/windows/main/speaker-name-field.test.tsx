@@ -409,11 +409,13 @@ describe("a paragraph's field", () => {
 		const input = screen.getByTestId("speaker-field-turn");
 		expect(input).toHaveAttribute("placeholder", "Who said this?");
 		const options = await screen.findAllByRole("option");
-		// No voice's options: Anna, only suggested for Speaker 3, is not
-		// named here, and nothing says "Sounds like".
+		// No voice's options, so nothing says "Sounds like": Anna, matched
+		// to Speaker 3 by voice, reads as named here, among the people (only
+		// a confirmed voice is one the paragraph would join).
 		expect(options.map((option) => option.textContent)).toEqual([
 			"NNicolai",
 			"JJérôme",
+			"AAnna",
 		]);
 		expect(callsTo(harness.transport, "speakers.options")).toHaveLength(0);
 	});
@@ -432,12 +434,13 @@ describe("a paragraph's field", () => {
 			"Create “Lena”Invited",
 			"NNicolai",
 			"JJérôme",
+			"AAnna",
 		]);
 		expect(
 			screen
 				.getAllByRole("group")
 				.map((group) => group.getAttribute("aria-label")),
-		).toEqual(["Suggested", "Also speaking here"]);
+		).toEqual(["Suggested", "Also speaking here", "Recent"]);
 		expect(callsTo(harness.transport, "speakers.options")).toHaveLength(0);
 		await user.keyboard("{Enter}");
 		expect(onSubmit).toHaveBeenCalledWith(

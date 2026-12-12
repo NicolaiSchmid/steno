@@ -1,9 +1,8 @@
 import { SquareIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import appIcon from "@/assets/app-icon.png";
 import type { RecordingSnapshot } from "@/bridge/contract";
 import { send, useBridge, usePageReady, useSnapshot } from "@/bridge/hooks";
-import { focusRingClass } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { useCountdownSeconds, useElapsedSeconds } from "@/lib/use-now";
 import { format } from "@/windows/main/format";
@@ -15,14 +14,16 @@ import {
 	pushLevel,
 	softButtonClass,
 } from "./panel-bar";
-import { useClickOrDrag, useReportSize } from "./panel-shell";
+import { useReportSize } from "./panel-shell";
 
 /**
  * The recording bubble (`#/panel/bubble`), in the detection prompt's
  * language, over the `recording` snapshot: the app icon with a red dot
  * while live, the waveform and the clock, and a soft square Stop. Shown by the shell for every recorder
- * state but idle. The body opens the live meeting in the main window on a
- * click and drags the panel on a press that moves (`useClickOrDrag`); the
+ * state but idle. Everything but the buttons is the pill's drag region, so a
+ * press anywhere on the body moves the panel at once (the shell's own window
+ * drag, started on the press: a drag started later, mid-move, does not take
+ * on macOS); a double-click opens the live meeting in the main window. The
  * square stops the recording; while the auto-stop is armed, a second row
  * says when and offers "Keep recording" over the draining hairline.
  */
@@ -103,7 +104,16 @@ export function RecordingBubble() {
 		});
 	};
 
-	const body = useClickOrDrag(open);
+	// The second press of a double-click opens the meeting. It stops here,
+	// before Tauri's drag-region listener on the document, which would
+	// otherwise take it as a request to maximize the panel.
+	const openOnDoubleClick = (event: MouseEvent) => {
+		if (event.button === 0 && event.detail === 2) {
+			event.preventDefault();
+			event.stopPropagation();
+			open();
+		}
+	};
 
 	return (
 		<PanelBar
@@ -112,16 +122,15 @@ export function RecordingBubble() {
 			ref={bar}
 		>
 			<div className="flex items-center gap-2">
-				<button
-					{...body}
-					aria-label={presentation.text ?? "Recording"}
-					className={cn(
-						"flex h-10 items-center gap-3 rounded-xl pr-2.5 pl-1.5 text-left transition-colors duration-(--duration-functional) ease-standard hover:bg-accent",
-						focusRingClass,
-					)}
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer-only drag handle; the panel never takes focus */}
+				<div
+					className="flex h-10 cursor-default select-none items-center gap-3 pr-2.5 pl-1.5"
 					data-testid="bubble-open"
-					title="Open the meeting in Steno"
-					type="button"
+					onMouseDown={openOnDoubleClick}
+					onMouseUp={(event) => {
+						if (event.detail === 2) event.stopPropagation();
+					}}
+					title="Drag to move. Double-click to open the meeting in Steno"
 				>
 					<span className="relative shrink-0">
 						<img
@@ -155,7 +164,7 @@ export function RecordingBubble() {
 							</span>
 						</>
 					)}
-				</button>
+				</div>
 				{presentation.autoStop ? (
 					<button
 						className={cn(

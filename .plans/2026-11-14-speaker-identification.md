@@ -1,6 +1,14 @@
 # Speaker identification: calm like Jamie, honest about voices
 **Status:** decided 2026-11-15 (S1–S5 at the recommendations); building in four pull requests on top of #348
 
+**Amended 2026-12-12 (Nicolai, after daily use: voice matches are right ~95% of the
+time):** a voice match is shown as the name, exactly like a confirmed one. The "Is
+this right?" section, Yes/No, "Check N names", "Also Nicolai?" and the transcript's
+"?" marker go. The store keeps the `suggested` assignment, so an unchecked match
+never feeds voice memory. Changing a match to someone else, or Remove name on it,
+records `speakers.reject` for the matched person. Summaries name the person
+outright. Sections below that describe the removed suggestion UI are historical.
+
 Builds on #348 ("name speakers in place, from one header button", branch
 `feat/speakers-ui`), which moved naming onto Jamie's interaction model. Two
 independent audits (GPT-6-Astra and Claude Fable 5.1,

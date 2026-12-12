@@ -46,6 +46,7 @@ impl Rect {
         x >= self.x && x < self.max_x() && y >= self.y && y < self.max_y()
     }
 
+    #[cfg(test)]
     pub fn contains(&self, other: &Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y
@@ -81,10 +82,6 @@ impl PanelAnchor {
         }
     }
 
-    pub fn frame_for(&self, size: (f64, f64)) -> Rect {
-        frame_hanging_from(self.top_center, size)
-    }
-
     /// The anchor of a panel at `frame`, on the screen holding its top
     /// centre (else `fallback`).
     pub fn from_frame(frame: Rect, screens: &[Rect], fallback: Rect) -> Self {
@@ -95,28 +92,23 @@ impl PanelAnchor {
         }
     }
 
-    /// Keeps a saved anchor while a panel of `size` hanging from it lies
-    /// within one screen; otherwise the default on `fallback`.
-    pub fn validated(
-        saved: Option<Self>,
-        size: (f64, f64),
-        screens: &[Rect],
-        fallback: Rect,
-    ) -> Self {
+    /// Keeps a saved anchor while its point lies on a screen; otherwise the
+    /// default on `fallback`. A panel that would overhang that screen's
+    /// edge is pushed inside by the placement (`fitted`), never thrown back
+    /// to the default: the prompt is wider than the bubble, so a bubble
+    /// parked near an edge would otherwise lose its place the first time a
+    /// prompt showed.
+    pub fn validated(saved: Option<Self>, screens: &[Rect], fallback: Rect) -> Self {
         if let Some(saved) = saved
             && screens
                 .iter()
-                .any(|screen| screen.contains(&saved.frame_for(size)))
+                .any(|screen| screen.contains_point(saved.top_center.0, saved.top_center.1))
         {
             return saved;
         }
         Self::default_in(fallback)
     }
 }
-
-/// The size an anchor is validated with before the page has measured, so a
-/// panel that will fit is not thrown back to the default.
-pub const PROBE_SIZE: (f64, f64) = (1.0, 1.0);
 
 /// The frame of a panel of `size` hanging from `top_center`, on whole
 /// points.
@@ -185,9 +177,9 @@ mod tests {
         let anchor = PanelAnchor::default_in(SCREEN);
         assert_eq!(anchor.top_center, (720.0, 33.0));
         assert_eq!(anchor.screen, SCREEN);
-        let frame = anchor.frame_for((480.0, 56.0));
+        let frame = frame_hanging_from(anchor.top_center, (480.0, 56.0));
         assert_eq!(frame, Rect::new(480.0, 33.0, 480.0, 56.0));
-        let bubble = anchor.frame_for((240.0, 40.0));
+        let bubble = frame_hanging_from(anchor.top_center, (240.0, 40.0));
         assert_eq!(bubble.mid_x(), frame.mid_x());
         assert_eq!(bubble.y, frame.y);
     }
@@ -208,7 +200,7 @@ mod tests {
             top_center: (100.3, 20.6),
             screen: SCREEN,
         };
-        let frame = anchor.frame_for((33.0, 40.0));
+        let frame = frame_hanging_from(anchor.top_center, (33.0, 40.0));
         assert_eq!((frame.x, frame.y), (84.0, 21.0));
     }
 
@@ -224,61 +216,34 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_anchor_survives_while_its_panel_fits_a_current_screen() {
+    fn a_saved_anchor_survives_while_its_point_is_on_a_current_screen() {
         let saved = PanelAnchor {
             top_center: (1620.0, 100.0),
             screen: SECOND,
         };
         assert_eq!(
-            PanelAnchor::validated(Some(saved), (240.0, 40.0), &[SCREEN, SECOND], SCREEN),
+            PanelAnchor::validated(Some(saved), &[SCREEN, SECOND], SCREEN),
             saved
         );
+        // Its screen is gone: the default.
         assert_eq!(
-            PanelAnchor::validated(Some(saved), (240.0, 40.0), &[SCREEN], SCREEN),
+            PanelAnchor::validated(Some(saved), &[SCREEN], SCREEN),
             PanelAnchor::default_in(SCREEN)
         );
-        // A panel hanging below the screen does not fit, though its anchor
-        // point does.
-        let low = PanelAnchor {
-            top_center: (720.0, 880.0),
-            screen: SCREEN,
-        };
+        // A point near an edge stays, however wide the panel: the placement
+        // pushes the frame inside.
+        for point in [(1430.0, 100.0), (720.0, 880.0), (5.0, 30.0)] {
+            let near_edge = PanelAnchor {
+                top_center: point,
+                screen: SCREEN,
+            };
+            assert_eq!(
+                PanelAnchor::validated(Some(near_edge), &[SCREEN], SCREEN),
+                near_edge
+            );
+        }
         assert_eq!(
-            PanelAnchor::validated(Some(low), (240.0, 40.0), &[SCREEN], SCREEN),
-            PanelAnchor::default_in(SCREEN)
-        );
-        assert_eq!(
-            PanelAnchor::validated(None, (240.0, 40.0), &[SCREEN], SCREEN),
-            PanelAnchor::default_in(SCREEN)
-        );
-    }
-
-    /// The probe keeps a bubble at the right edge that the maximum width
-    /// would throw back.
-    #[test]
-    fn the_probe_keeps_an_anchor_the_unmeasured_width_would_reject() {
-        let near_edge = PanelAnchor {
-            top_center: (1300.0, 100.0),
-            screen: SCREEN,
-        };
-        assert_eq!(
-            PanelAnchor::validated(Some(near_edge), PROBE_SIZE, &[SCREEN], SCREEN),
-            near_edge
-        );
-        assert_eq!(
-            PanelAnchor::validated(Some(near_edge), (240.0, 40.0), &[SCREEN], SCREEN),
-            near_edge
-        );
-        assert_eq!(
-            PanelAnchor::validated(Some(near_edge), (480.0, 56.0), &[SCREEN], SCREEN),
-            PanelAnchor::default_in(SCREEN)
-        );
-        let gone = PanelAnchor {
-            top_center: (1620.0, 100.0),
-            screen: SECOND,
-        };
-        assert_eq!(
-            PanelAnchor::validated(Some(gone), PROBE_SIZE, &[SCREEN], SCREEN),
+            PanelAnchor::validated(None, &[SCREEN], SCREEN),
             PanelAnchor::default_in(SCREEN)
         );
     }

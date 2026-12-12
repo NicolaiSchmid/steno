@@ -15,8 +15,8 @@ import { cn } from "@/lib/cn";
  * No CSS shadow: the window is the pill's size and would clip it to a grey
  * band; on macOS the panel's own shadow follows the pill's rounded alpha.
  * `data-tauri-drag-region="deep"` drags the panel from anywhere in the
- * pill, its text and bars included; buttons stop the drag by being
- * buttons, and the bubble's body takes a drag through `useClickOrDrag`.
+ * pill, its text and bars included, from the press; buttons stop the drag
+ * by being buttons, so a panel keeps its controls few and small.
  */
 export function PanelBar({ className, ...props }: ComponentProps<"div">) {
 	return (

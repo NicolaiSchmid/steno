@@ -1,6 +1,6 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RecordingSnapshot } from "@/bridge/contract";
 import { callsTo, createBridgeHarness, renderWithBridge } from "@/test/bridge";
 import { pushLevel } from "./panel-bar";
@@ -85,13 +85,27 @@ describe("RecordingBubble", () => {
 		expect(screen.queryByTestId("bubble-auto-stop")).not.toBeInTheDocument();
 	});
 
-	it("stops through the bridge and opens the live meeting", async () => {
+	it("stops through the bridge and opens the live meeting on a double-click", async () => {
 		const harness = await createBridgeHarness("", { recording: LIVE });
 		renderWithBridge(<RecordingBubble />, harness);
 		await screen.findByTestId("bubble-elapsed");
 		await userEvent.click(screen.getByTestId("bubble-stop"));
 		expect(callsTo(harness.transport, "recording.stop")).toHaveLength(1);
-		await userEvent.click(screen.getByTestId("bubble-open"));
+		// A single press is the panel's drag, never an open.
+		const body = screen.getByTestId("bubble-open");
+		fireEvent.mouseDown(body, { button: 0, detail: 1 });
+		fireEvent.mouseUp(body, { button: 0, detail: 1 });
+		expect(callsTo(harness.transport, "window.open")).toEqual([]);
+		// The double-click's press never reaches Tauri's drag-region listener
+		// on the document, which would maximize the panel.
+		const tauriDragRegion = vi.fn();
+		document.addEventListener("mousedown", tauriDragRegion);
+		fireEvent.mouseDown(body, { button: 0, detail: 2 });
+		document.removeEventListener("mousedown", tauriDragRegion);
+		expect(tauriDragRegion).not.toHaveBeenCalled();
+		await waitFor(() =>
+			expect(callsTo(harness.transport, "window.open")).toHaveLength(1),
+		);
 		expect(callsTo(harness.transport, "window.open")).toEqual([
 			{
 				method: "window.open",

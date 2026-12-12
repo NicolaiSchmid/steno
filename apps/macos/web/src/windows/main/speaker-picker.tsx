@@ -1,4 +1,4 @@
-import { CheckIcon, PlayIcon, SquareIcon } from "lucide-react";
+import { PlayIcon, SquareIcon } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useState } from "react";
 import type { SpeakerOption } from "@/bridge/contract";
 import { send, useBridge } from "@/bridge/hooks";
@@ -34,7 +34,6 @@ import {
 	type PickScope,
 	type Speaker,
 	STALE_MOVE,
-	suggestionReason,
 	TURN_SCOPE_LINE,
 	type Turn,
 	turnSegments,
@@ -151,35 +150,28 @@ function failureMessage(method: string, cause: unknown): string {
 }
 
 /**
- * No to the suggestion that the voice is `personID` (`speakers.reject`):
- * that person is never suggested for it again. Resolves with the failure's
- * message, or null once the host took it.
- */
-export async function sendReject(
-	client: ReturnType<typeof useBridge>,
-	speakerID: string,
-	personID: string,
-): Promise<string | null> {
-	try {
-		await client.call("speakers.reject", { speakerID, personID });
-		return null;
-	} catch (cause) {
-		return failureMessage("speakers.reject", cause);
-	}
-}
-
-/**
- * Not a person, Remove name or Restore. Resolves with the failure's
- * message, or null once the host took it.
+ * Not a person, Remove name or Restore. Remove name on a voice match is a
+ * No to it (`speakers.reject`), so that person is not suggested for the
+ * voice again. Resolves with the failure's message, or null once the host
+ * took it.
  */
 export async function sendAction(
 	client: ReturnType<typeof useBridge>,
-	speakerID: string,
+	speaker: Speaker,
 	action: FieldAction,
 ): Promise<string | null> {
-	const method = ACTION_METHODS[action];
+	const rejected =
+		action === "clear" && isSuggested(speaker) ? speaker.personID : undefined;
+	const method = rejected ? "speakers.reject" : ACTION_METHODS[action];
 	try {
-		await client.call(method, { speakerID });
+		if (rejected) {
+			await client.call("speakers.reject", {
+				speakerID: speaker.id,
+				personID: rejected,
+			});
+		} else {
+			await client.call(ACTION_METHODS[action], { speakerID: speaker.id });
+		}
 		return null;
 	} catch (cause) {
 		return failureMessage(method, cause);
@@ -401,7 +393,7 @@ export interface SpeakerPickerProps {
 	triggerRef: (element: HTMLButtonElement | null) => void;
 }
 
-/** A failed pick, No or action, with what reopens the field. */
+/** A failed pick or action, with what reopens the field. */
 interface Failure {
 	message: string;
 	text: string;
@@ -421,12 +413,11 @@ interface Failure {
  * as it was when the panel opened; the host refusing it as stale shows a
  * red line with Refresh, which takes the turn as it is now and keeps the
  * typed text. All names the voice in this meeting, and only All offers the
- * voice's own Yes and No and its action (Not a person, Remove name,
- * Restore). A turn without a voice has only This paragraph. A pick is
- * saved at once with "Saving"; the result is announced and focus goes back
- * to the name, a failure reopens the field with its text and a red line
- * with Retry. A suggestion carries the grey "?" bubble of the pill and the
- * avatars, and says why it is offered.
+ * voice's action (Not a person, Remove name, Restore). A turn without a
+ * voice has only This paragraph. A pick is saved at once with "Saving";
+ * the result is announced and focus goes back to the name, a failure
+ * reopens the field with its text and a red line with Retry. A voice
+ * match reads exactly as a confirmed name (`isNamed`).
  */
 export function SpeakerPicker({
 	turn,
@@ -458,21 +449,14 @@ export function SpeakerPicker({
 		segments: turnSegments(turn),
 		generation,
 	}));
-	// The person answered No to while the popup is open: the field leaves
-	// them out until the options are asked for again.
-	const [rejected, setRejected] = useState<string | null>(null);
 	const scope: PickScope = speaker ? chosen : "turn";
 	const named = speaker ? isNamed(speaker) : false;
-	const suggested = speaker ? isSuggested(speaker) && rejected === null : false;
 	const dismissed = speaker ? isDismissed(speaker) : false;
-	const tooltip =
-		suggested && speaker
-			? `${suggestionReason(speaker)}. Click to confirm or change`
-			: dismissed
-				? `${NOT_A_PERSON}. Click to name or restore`
-				: named
-					? "Click to change"
-					: "Click to name";
+	const tooltip = dismissed
+		? `${NOT_A_PERSON}. Click to name or restore`
+		: named
+			? "Click to change"
+			: "Click to name";
 	const name = speaker ? speaker.displayName : turn.speakerName;
 	const testID = speaker?.id ?? `turn-${turn.id}`;
 	// Whom a typed name searches the people through when the turn has no
@@ -486,7 +470,6 @@ export function SpeakerPicker({
 		}
 		setFailure(null);
 		setPlayFailure(null);
-		setRejected(null);
 		setDraft({ text: "", attempt: 0 });
 		if (next) {
 			setChosen(defaultScope(speaker));
@@ -570,21 +553,6 @@ export function SpeakerPicker({
 		onOpenChange(false);
 	}
 
-	/** No: the suggestion goes at once and the field offers everyone else. */
-	async function reject() {
-		const personID = speaker?.personID;
-		if (!speaker || !personID) {
-			return;
-		}
-		setFailure(null);
-		setRejected(personID);
-		const message = await sendReject(client, speaker.id, personID);
-		if (message !== null) {
-			setRejected(null);
-			setFailure({ message, retry: () => void reject(), text: "" });
-		}
-	}
-
 	/** Not a person, Remove name or Restore: announced, and the popup closes. */
 	async function act(action: FieldAction) {
 		if (!speaker) {
@@ -592,26 +560,13 @@ export function SpeakerPicker({
 		}
 		setFailure(null);
 		setSaving(action === "dismiss" ? NOT_A_PERSON : speaker.clusterLabel);
-		const message = await sendAction(client, speaker.id, action);
+		const message = await sendAction(client, speaker, action);
 		setSaving(null);
 		if (message === null) {
 			announceAction(speaker, action);
 			onOpenChange(false);
 		} else {
 			fail({ message, retry: () => void act(action), text: "" });
-		}
-	}
-
-	function confirmSuggestion() {
-		if (speaker?.personID) {
-			void commit(
-				{
-					kind: "person",
-					label: speaker.suggestionName ?? speaker.displayName,
-					personID: speaker.personID,
-				},
-				"",
-			);
 		}
 	}
 
@@ -648,7 +603,7 @@ export function SpeakerPicker({
 		<Popover modal={false} onOpenChange={change} open={open}>
 			<Tooltip label={tooltip}>
 				<PopoverTrigger
-					aria-label={suggested ? `${name}, suggested. ${tooltip}` : name}
+					aria-label={name}
 					className="-ml-[7px] min-w-0 max-w-full shrink"
 					data-testid={`speaker-picker-${testID}`}
 					onFocus={onFocus}
@@ -663,14 +618,6 @@ export function SpeakerPicker({
 					>
 						{dismissed ? NOT_A_PERSON : name}
 					</span>
-					{suggested && speaker ? (
-						<Avatar
-							aria-hidden="true"
-							data-testid={`speaker-suggested-${speaker.id}`}
-							size="sm"
-							unknown
-						/>
-					) : null}
 				</PopoverTrigger>
 			</Tooltip>
 			<PopoverPopup
@@ -688,9 +635,7 @@ export function SpeakerPicker({
 						{...(speaker ? { index: speaker.colorIndex } : {})}
 						name={name}
 						size="md"
-						unknown={
-							!speaker || speaker.assignment === "unknown" || rejected !== null
-						}
+						unknown={!speaker || !isNamed(speaker)}
 					/>
 					<span className="min-w-0 flex-1 truncate font-medium text-title">
 						{!speaker
@@ -765,35 +710,8 @@ export function SpeakerPicker({
 								? TURN_SCOPE_LINE
 								: scopeLine(speaker, paragraphs)}
 						</p>
-						{scope === "voice" && suggested && speaker ? (
-							<div className="mt-1.5 flex min-w-0 items-center gap-2">
-								<span className="min-w-0 flex-1 truncate text-meta text-muted-foreground">
-									{suggestionReason(speaker)}
-								</span>
-								<Button
-									data-testid={`speaker-panel-yes-${speaker.id}`}
-									onClick={confirmSuggestion}
-									size="xs"
-									variant="outline"
-								>
-									<CheckIcon aria-hidden="true" />
-									Yes
-								</Button>
-								<Button
-									data-testid={`speaker-panel-no-${speaker.id}`}
-									onClick={() => void reject()}
-									size="xs"
-									variant="ghost"
-								>
-									No
-								</Button>
-							</div>
-						) : null}
 						<SpeakerNameField
 							className="mt-1.5"
-							{...(rejected && scope === "voice"
-								? { excludedPersonID: rejected }
-								: {})}
 							initialText={draft.text}
 							invitees={invitees}
 							key={draft.attempt}

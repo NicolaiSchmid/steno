@@ -33,6 +33,7 @@ import {
 	isDismissed,
 	isMe,
 	isNamed,
+	isSuggested,
 	meetingPeopleOptions,
 	NOT_A_PERSON,
 	type OptionRow,
@@ -61,7 +62,10 @@ export type SelectOutcome =
  * `combine: true`: combining is undoable (`speakers.separate`), so it asks
  * nothing first, and the caller offers Undo. Whether a pick combines is the
  * host's call, so a Create or a Suggested pick that resolves to an owner
- * combines too. Never rejects: any failure comes back as `failed`.
+ * combines too. A voice match changed to someone else is a No to the match
+ * first (`speakers.reject`), so that person is not suggested for the voice
+ * again; picking the matched person confirms it. Never rejects: any
+ * failure comes back as `failed`.
  */
 export async function selectSpeaker(
 	client: BridgeClient,
@@ -70,6 +74,16 @@ export async function selectSpeaker(
 ): Promise<SelectOutcome> {
 	const params = { speakerID: speaker.id, option };
 	try {
+		if (
+			isSuggested(speaker) &&
+			speaker.personID &&
+			option.personID !== speaker.personID
+		) {
+			await client.call("speakers.reject", {
+				speakerID: speaker.id,
+				personID: speaker.personID,
+			});
+		}
 		try {
 			await client.call("speakers.select", { ...params, combine: false });
 			return { kind: "committed" };
@@ -130,8 +144,9 @@ export function SelectFailure({
 
 /**
  * What a voice offers besides a name, under its options while nothing is
- * typed: Not a person for an unnamed or suggested voice (never Me),
- * Remove name for a confirmed one, Restore for one that is not a person.
+ * typed: Not a person for an unnamed voice (never Me), Remove name for a
+ * named one (for a voice match, a No to it), Restore for one that is not a
+ * person.
  */
 export type FieldAction = "dismiss" | "clear" | "restore";
 
@@ -218,11 +233,6 @@ export interface SpeakerNameFieldProps {
 	onAction?: (action: FieldAction) => void;
 	/** The text to reopen with after a failed or cancelled pick. */
 	initialText?: string;
-	/**
-	 * The person just answered No (No, or "Someone else" after "Also
-	 * Nicolai?"): not offered until typed.
-	 */
-	excludedPersonID?: string;
 	/** Under the field, above the options: a failed pick's line with Retry. */
 	notice?: ReactNode;
 	/** The options list's height cap; the panel keeps the evidence above it. */
@@ -272,7 +282,6 @@ export function SpeakerNameField({
 	onTab,
 	onAction,
 	initialText = "",
-	excludedPersonID,
 	notice,
 	listClassName,
 	className,
@@ -351,14 +360,7 @@ export function SpeakerNameField({
 	const groups = loading
 		? []
 		: answer.kind === "options"
-			? groupOptions(
-					answer.options,
-					query,
-					speaker,
-					speakers,
-					excludedPersonID,
-					scope,
-				)
+			? groupOptions(answer.options, query, speaker, speakers, scope)
 			: typed
 				? [
 						{

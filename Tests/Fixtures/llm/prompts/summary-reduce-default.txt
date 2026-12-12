@@ -13,7 +13,7 @@ Participants:
 - Jérôme
 - Nicolai (the user, "me")
 Speaker labels in the transcript:
-- Speaker 1 = probably Mara (unconfirmed)
+- Speaker 1 = Mara
 - Speaker 2 (unknown; suggest a name only with evidence from the transcript)
 - Speaker 3 = Jérôme
 
