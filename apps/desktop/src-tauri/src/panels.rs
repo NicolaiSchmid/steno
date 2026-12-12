@@ -20,8 +20,8 @@ use crate::{
     navigation,
     panel_anchor::AnchorFile,
     panel_geometry::{
-        PROBE_SIZE, PanelAnchor, Rect, accepted_size, fitted, frame_hanging_from, is_size,
-        same_point, same_size,
+        PanelAnchor, Rect, accepted_size, fitted, frame_hanging_from, is_size, same_point,
+        same_size,
     },
     recording::{RecorderState, RecordingState},
     windows,
@@ -325,11 +325,10 @@ impl Panels {
         })
     }
 
-    /// The anchor to lay out from: the saved one while a panel of `size`
-    /// hanging from it fits a screen, else the default.
+    /// The anchor to lay out from: the saved one while its point is on a
+    /// screen, else the default.
     fn anchor_for(
         &self,
-        size: (f64, f64),
         screens: &[Rect],
         load: impl FnOnce() -> Option<PanelAnchor>,
     ) -> PanelAnchor {
@@ -340,8 +339,7 @@ impl Panels {
             state.loaded = true;
             state.anchor = load();
         }
-        let resolved =
-            PanelAnchor::validated(state.anchor, size, screens, fallback_screen(screens));
+        let resolved = PanelAnchor::validated(state.anchor, screens, fallback_screen(screens));
         state.anchor = Some(resolved);
         resolved
     }
@@ -477,15 +475,13 @@ fn top_center_of(window: &WebviewWindow) -> tauri::Result<(f64, f64)> {
     Ok(logical_frame(window, window.outer_position()?)?.top_center())
 }
 
-/// Shows `panel` at the anchor, creating its window when needed. The
-/// anchor is validated with the measured size, or `PROBE_SIZE` before, never
-/// with the pre-measure maximum. Screens are read before any lock is taken.
+/// Shows `panel` at the anchor, creating its window when needed. Screens
+/// are read before any lock is taken.
 pub fn show(app: &AppHandle, panel: Panel, query: Option<&str>) -> tauri::Result<WebviewWindow> {
     let screens = screens(app);
     let panels = app.state::<Panels>();
     let size = panels.size_of(panel);
-    let probe = panels.measured(panel).unwrap_or(PROBE_SIZE);
-    let anchor = panels.anchor_for(probe, &screens, || load_anchor(app));
+    let anchor = panels.anchor_for(&screens, || load_anchor(app));
     let frame = panels.place(panel, anchor.top_center, size, &screens);
     show_window(app, panel, query, frame)
 }
@@ -1004,7 +1000,7 @@ mod tests {
     /// the move: the anchor must not change.
     fn show_measured(panels: &Panels, panel: Panel, size: (f64, f64), saved: Option<PanelAnchor>) {
         panels.note_size(panel, size);
-        let anchor = panels.anchor_for(size, &[SCREEN], || saved);
+        let anchor = panels.anchor_for(&[SCREEN], || saved);
         let frame = panels.place(panel, anchor.top_center, size, &[SCREEN]);
         assert_eq!(panels.dragged(panel, at(frame, size), &[SCREEN]), None);
     }
@@ -1040,7 +1036,7 @@ mod tests {
         assert_eq!(panels.hung_from(Panel::Bubble), Some((539.5, 300.0)));
         // The same position reported again is not a second drag.
         assert_eq!(panels.dragged(Panel::Bubble, dragged, &[SCREEN]), None);
-        let prompt = panels.anchor_for(PROMPT, &[SCREEN], || None);
+        let prompt = panels.anchor_for(&[SCREEN], || None);
         assert_eq!(prompt, anchor);
         let frame = panels.place(Panel::Prompt, prompt.top_center, PROMPT, &[SCREEN]);
         assert_eq!((frame.x, frame.y), (308.0, 300.0));
@@ -1102,6 +1098,26 @@ mod tests {
         assert_eq!(placement.queued.last(), Some(&(980.0, 8.0)));
     }
 
+    /// A bubble parked where the wider prompt would overhang the edge keeps
+    /// its place: the prompt is pushed inside, and the bubble comes back to
+    /// the spot it was dragged to.
+    #[test]
+    fn a_bubble_parked_at_an_edge_survives_a_measured_prompt() {
+        let panels = Panels::default();
+        show_measured(&panels, Panel::Bubble, BUBBLE, None);
+        let parked = Rect::new(SCREEN.max_x() - BUBBLE.0 - 4.0, 600.0, BUBBLE.0, BUBBLE.1);
+        let anchor = panels
+            .dragged(Panel::Bubble, parked, &[SCREEN])
+            .expect("a drag");
+        for _ in 0..2 {
+            show_measured(&panels, Panel::Prompt, PROMPT, None);
+            assert_eq!(panels.anchor.lock().unwrap().anchor, Some(anchor));
+            show_measured(&panels, Panel::Bubble, BUBBLE, None);
+            let frame = panels.place(Panel::Bubble, anchor.top_center, BUBBLE, &[SCREEN]);
+            assert_eq!(frame, parked);
+        }
+    }
+
     /// A move at another size than the page reported is not a drag.
     #[test]
     fn a_move_while_the_window_takes_its_size_is_not_a_drag() {
@@ -1121,7 +1137,7 @@ mod tests {
             top_center: (2190.0, 100.0),
             screen: SCREEN,
         };
-        let anchor = panels.anchor_for(PROBE_SIZE, &[SCREEN], || Some(near_edge));
+        let anchor = panels.anchor_for(&[SCREEN], || Some(near_edge));
         assert_eq!(anchor, near_edge);
         let frame = panels.place(Panel::Prompt, anchor.top_center, PROMPT, &[SCREEN]);
         assert_eq!(frame, Rect::new(1737.0, 100.0, PROMPT.0, PROMPT.1));
