@@ -46,6 +46,7 @@ impl Rect {
         x >= self.x && x < self.max_x() && y >= self.y && y < self.max_y()
     }
 
+    #[cfg(test)]
     pub fn contains(&self, other: &Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y
