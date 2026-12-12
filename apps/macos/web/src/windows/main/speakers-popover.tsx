@@ -36,7 +36,6 @@ import {
 import {
 	type CombinedVoice,
 	canPlay,
-	checkLabel,
 	combinedOf,
 	context,
 	firstWithWork,
@@ -57,8 +56,6 @@ import {
 	placements,
 	quote,
 	type Speaker,
-	suggestionReason,
-	unsuggested,
 	voiceLabel,
 } from "./speaker-names";
 import {
@@ -67,7 +64,6 @@ import {
 	announceNamed,
 	SpeakerPlayButton,
 	sendAction,
-	sendReject,
 	sendSeparate,
 	togglePlay,
 } from "./speaker-picker";
@@ -82,7 +78,6 @@ export interface SpeakersPopoverProps {
 const PILL_VARIANT = {
 	none: "dashed",
 	needs: "warning-outline",
-	check: "outline",
 	done: "ghost-muted",
 } as const;
 
@@ -91,8 +86,6 @@ function pillWords(state: PillState): [words: ReactNode, count: number] {
 	switch (state.kind) {
 		case "needs":
 			return [needsLabel(state.count), state.count];
-		case "check":
-			return [checkLabel(state.count), state.count];
 		case "done":
 			return [peopleLabel(state.avatars), state.avatars.length];
 		default:
@@ -161,13 +154,11 @@ function PillContent({ state }: { state: PillState }) {
 interface Editing {
 	speakerID: string;
 	text: string;
-	/** "Someone else": the person the voice was suggested as. */
-	excluded?: string;
 }
 
 interface Failure {
 	message: string;
-	/** Sends the same pick, No or action again; none when that cannot help. */
+	/** Sends the same pick or action again; none when that cannot help. */
 	retry?: (() => void) | undefined;
 	text: string;
 }
@@ -184,32 +175,30 @@ interface Saving {
 /**
  * The header's one entry point to naming: a pill whose look says whether
  * work is left, and the panel it opens. The panel lists, in this order, an
- * unnamed Me as one line, "Is this right?" (voice matches, each with the
- * clip's own words, its clip, Yes and No), "Need names" (the whole row
- * opens naming), "Speakers" (confirmed people; a person's second voice
- * nests under them, and a voice that sounds like them asks "Also
- * Nicolai?") and "Not people" (voices dismissed as music or noise, each
- * with Restore). Rows stay where they were while the panel is open; a row
- * named, dismissed or restored during the visit is drawn as it is now in
- * its old place, and a named one can be opened again to correct it, but
- * not confirmed twice. No is the exception: the suggestion goes at once,
- * the voice moves to "Need names" and its field opens without that
- * person. The field's last row is the voice's action (Not a person,
- * Remove name, Restore).
+ * unnamed Me as one line, "Need names" (the whole row opens naming),
+ * "Speakers" (named people, a voice match among them exactly as a
+ * confirmed name, `isNamed`; a person's second voice nests under them) and
+ * "Not people" (voices dismissed as music or noise, each with Restore).
+ * Rows stay where they were while the panel is open; a row named,
+ * dismissed or restored during the visit is drawn as it is now in its old
+ * place, and a named one can be opened again to correct it. The field's
+ * last row is the voice's action (Not a person, Remove name, Restore).
+ * Changing a voice match, or removing it, records the No
+ * (`selectSpeaker`, `sendAction`).
  *
  * Naming keeps the voice's evidence on screen and opens the field under
  * it. A pick shows the name with "Saving"; once the host took it the field
- * moves to the next unnamed voice, never back up and never to a
- * suggestion; a failure reopens the row with its text and a red line with
- * Retry. A pick that combines two voices goes through without asking and
- * its toast offers Undo; under a person each voice combined into theirs
- * nests with its own line, its clip and Separate again.
+ * moves to the next unnamed voice, never back up; a failure reopens the
+ * row with its text and a red line with Retry. A pick that combines two
+ * voices goes through without asking and its toast offers Undo; under a
+ * person each voice combined into theirs nests with its own line, its clip
+ * and Separate again.
  *
  * Keyboard: the pill opens on the first row with work; Up and Down, or
  * Tab and Shift+Tab, move between rows, each one tab stop (Tab past the
- * last row leaves the panel); on a row Enter names, Y confirms, N says
- * No, R restores, S separates a combined voice again and P plays, the
- * keys shown while keyboard focus is on the row.
+ * last row leaves the panel); on a row Enter names, R restores, S
+ * separates a combined voice again and P plays, the keys shown while
+ * keyboard focus is on the row.
  * Tab and Shift+Tab leave the field for the next or previous row without a
  * pick. Escape closes the field and returns to its row; a second Escape
  * closes the panel and returns to the pill. Test ids carry a
@@ -229,9 +218,6 @@ export function SpeakersPopover({
 	const [failures, setFailures] = useState<ReadonlyMap<string, Failure>>(
 		new Map(),
 	);
-	// Voices answered No during this visit: their suggestion is gone at
-	// once, before the host republishes.
-	const [rejected, setRejected] = useState<ReadonlySet<string>>(new Set());
 	const rows = useRef(new Map<string, HTMLElement>());
 	const focusNext = useRef<string | null>(null);
 	// Read after a pick's await: whether this visit is still open, and
@@ -242,13 +228,8 @@ export function SpeakersPopover({
 	// reads it, not the layout from before its await.
 	const latest = useRef<PanelLayout | undefined>(undefined);
 
-	const shown = speakers.map((speaker) =>
-		rejected.has(speaker.id) && speaker.assignment === "suggested"
-			? unsuggested(speaker)
-			: speaker,
-	);
-	const state = pillState(shown, transcript.length > 0, finding);
-	const layout = panelLayout(shown, frozen);
+	const state = pillState(speakers, transcript.length > 0, finding);
+	const layout = panelLayout(speakers, frozen);
 	latest.current = layout;
 	const order = panelRows(layout).map((row) => row.id);
 	const current = order.find((id) => id === active) ?? order[0];
@@ -301,7 +282,6 @@ export function SpeakersPopover({
 		isOpen.current = next;
 		setEditing(null);
 		setFailures(new Map());
-		setRejected(new Set());
 		if (next) {
 			const fresh = placements(speakers);
 			setFrozen(fresh);
@@ -312,12 +292,11 @@ export function SpeakersPopover({
 		}
 	}
 
-	function startNaming(speaker: Speaker, excluded?: string) {
+	function startNaming(speaker: Speaker) {
 		setActive(speaker.id);
 		setEditing({
 			speakerID: speaker.id,
 			text: failures.get(speaker.id)?.text ?? "",
-			...(excluded ? { excluded } : {}),
 		});
 	}
 
@@ -361,9 +340,7 @@ export function SpeakersPopover({
 		text: string,
 		fromField = true,
 	) {
-		const work = speaker.assignment === "unknown";
-		const excluded =
-			editing?.speakerID === speaker.id ? editing.excluded : undefined;
+		const work = !isNamed(speaker);
 		savingNow.current.add(speaker.id);
 		setFailures((map) => {
 			const next = new Map(map);
@@ -417,33 +394,8 @@ export function SpeakersPopover({
 		if (fromField) {
 			// Failed: the row reopens with what was typed.
 			focusNext.current = null;
-			setEditing({
-				speakerID: speaker.id,
-				text,
-				...(excluded ? { excluded } : {}),
-			});
+			setEditing({ speakerID: speaker.id, text });
 		}
-	}
-
-	function confirm(speaker: Speaker) {
-		// Confirmed already, or on its way: a second Yes sends nothing.
-		if (
-			!speaker.personID ||
-			isNamed(speaker) ||
-			savingNow.current.has(speaker.id)
-		) {
-			return;
-		}
-		void commit(
-			speaker,
-			{
-				kind: "person",
-				label: speaker.suggestionName ?? speaker.displayName,
-				personID: speaker.personID,
-			},
-			"",
-			false,
-		);
 	}
 
 	/**
@@ -491,43 +443,6 @@ export function SpeakersPopover({
 	}
 
 	/**
-	 * No to "Sounds like Anna": the suggestion goes at once, the voice moves
-	 * to "Need names" and its field opens without Anna, while the host
-	 * records the No (`speakers.reject`). On failure the suggestion comes
-	 * back with the red line and Retry.
-	 */
-	async function reject(speaker: Speaker) {
-		const personID = speaker.personID;
-		if (!personID || isNamed(speaker) || savingNow.current.has(speaker.id)) {
-			return;
-		}
-		const before = frozen?.get(speaker.id);
-		clearFailure(speaker);
-		setRejected((set) => new Set(set).add(speaker.id));
-		setFrozen(
-			(map) => map && new Map(map).set(speaker.id, { section: "need" }),
-		);
-		startNaming(speaker, personID);
-		const failure = await sendReject(client, speaker.id, personID);
-		if (failure === null || !isOpen.current) {
-			return;
-		}
-		setRejected((set) => {
-			const next = new Set(set);
-			next.delete(speaker.id);
-			return next;
-		});
-		setFrozen(
-			(map) =>
-				map && (before ? new Map(map).set(speaker.id, before) : new Map(map)),
-		);
-		setEditing((now) => (now?.speakerID === speaker.id ? null : now));
-		setActive(speaker.id);
-		focusNext.current = speaker.id;
-		fail(speaker, failure, () => void reject(speaker));
-	}
-
-	/**
 	 * Not a person, Remove name or Restore: "Saving" on the row, which keeps
 	 * its place and is drawn as the host republishes it; the result is
 	 * announced, a failure is the red line with Retry.
@@ -541,7 +456,7 @@ export function SpeakersPopover({
 		setActive(speaker.id);
 		focusNext.current = speaker.id;
 		markSaving(speaker, action);
-		const failure = await sendAction(client, speaker.id, action);
+		const failure = await sendAction(client, speaker, action);
 		markSaving(speaker, null);
 		if (failure === null) {
 			announceAction(speaker, action);
@@ -641,7 +556,7 @@ export function SpeakersPopover({
 		if (!ownKey(event) || moveKey(event, speaker.id)) {
 			return;
 		}
-		// A row saving takes no new pick; a named row is not confirmed again.
+		// A row saving takes no new pick.
 		const inert = saving.has(speaker.id);
 		const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 		if (inert && key !== "p") {
@@ -658,20 +573,6 @@ export function SpeakersPopover({
 		} else if (key === "Enter" || key === " ") {
 			event.preventDefault();
 			startNaming(speaker);
-		} else if (
-			key === "y" &&
-			(kind === "check" || kind === "also") &&
-			!isNamed(speaker)
-		) {
-			event.preventDefault();
-			confirm(speaker);
-		} else if (
-			key === "n" &&
-			(kind === "check" || kind === "also") &&
-			!isNamed(speaker)
-		) {
-			event.preventDefault();
-			void reject(speaker);
 		} else if (key === "p") {
 			event.preventDefault();
 			togglePlay(client, speaker);
@@ -701,7 +602,7 @@ export function SpeakersPopover({
 		/>
 	);
 
-	const row = (speaker: Speaker, placed: RowKind, person?: Speaker) => {
+	const row = (speaker: Speaker, placed: RowKind) => {
 		// Drawn as it is now, or as it will be once its action is saved:
 		// dismissed during the visit in its old place, or restored while
 		// still listed under "Not people".
@@ -720,20 +621,17 @@ export function SpeakersPopover({
 				kind={kind}
 				onAction={(action) => void act(speaker, action)}
 				onCancel={() => stopNaming(speaker)}
-				onConfirm={() => confirm(speaker)}
 				onFocus={() => setActive(speaker.id)}
 				onKeyDown={(event) => onRowKey(event, speaker, kind)}
 				onLeave={(to) => leaveNaming(speaker, to)}
 				onName={() => startNaming(speaker)}
-				onReject={() => void reject(speaker)}
 				onRetry={(failure) => failure.retry?.()}
 				onSubmit={(option, text) => void commit(speaker, option, text)}
 				onTab={(backward) => tabFrom(speaker, backward)}
-				person={person}
 				rowRef={rowRef(speaker.id)}
 				saving={saving.get(speaker.id)}
 				speaker={speaker}
-				speakers={shown}
+				speakers={speakers}
 				tabIndex={speaker.id === current ? 0 : -1}
 			/>
 		);
@@ -777,7 +675,7 @@ function Sections({
 	combinedRow,
 }: {
 	layout: PanelLayout;
-	row: (speaker: Speaker, kind: RowKind, person?: Speaker) => ReactNode;
+	row: (speaker: Speaker, kind: RowKind) => ReactNode;
 	combinedRow: (voice: CombinedVoice, root?: Speaker) => ReactNode;
 }) {
 	// Outside Speakers a voice can still have voices combined into it (its
@@ -801,26 +699,14 @@ function Sections({
 			{layout.me ? (
 				<ul className="m-0 list-none p-0">{withCombined(layout.me, "me")}</ul>
 			) : null}
-			<Section
-				// Every match answered during the visit: the heading says so.
-				label={
-					layout.check.length > 0 && layout.check.every(isNamed)
-						? "Checked"
-						: "Is this right?"
-				}
-				testID="speakers-section-check"
-			>
-				{layout.check.map((speaker) => withCombined(speaker, "check"))}
-			</Section>
 			<Section label="Need names" testID="speakers-section-need">
 				{layout.need.map((speaker) => withCombined(speaker, "need"))}
 			</Section>
 			<Section label="Speakers" testID="speakers-section-people">
 				{layout.people.map((entry) => {
-					const { speaker, voices, also } = entry;
+					const { speaker, voices } = entry;
 					const combined = combinedOf(entry);
-					const nested =
-						voices.length > 0 || also.length > 0 || combined.length > 0;
+					const nested = voices.length > 0 || combined.length > 0;
 					if (!nested) {
 						return row(speaker, "person");
 					}
@@ -831,9 +717,8 @@ function Sections({
 								className={NESTED_LIST}
 								data-testid={`speakers-nested-${speaker.id}`}
 							>
-								{voices.map((voice) => row(voice, "voice", speaker))}
+								{voices.map((voice) => row(voice, "voice"))}
 								{combined.map((voice) => combinedRow(voice))}
-								{also.map((voice) => row(voice, "also", speaker))}
 							</ul>
 						</li>
 					);
@@ -868,20 +753,11 @@ function Section({
 	);
 }
 
-type RowKind =
-	| "me"
-	| "check"
-	| "need"
-	| "person"
-	| "voice"
-	| "also"
-	| "dismissed";
+type RowKind = "me" | "need" | "person" | "voice" | "dismissed";
 
 interface PanelRowProps {
 	speaker: Speaker;
 	kind: RowKind;
-	/** The person a nested voice belongs to, or sounds like. */
-	person: Speaker | undefined;
 	speakers: readonly Speaker[];
 	editing: Editing | null;
 	saving: Saving | undefined;
@@ -891,9 +767,6 @@ interface PanelRowProps {
 	onFocus: () => void;
 	onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 	onName: () => void;
-	onConfirm: () => void;
-	/** No to the suggestion (or "Someone else"). */
-	onReject: () => void;
 	/** Not a person, Remove name or Restore. */
 	onAction: (action: FieldAction) => void;
 	onSubmit: (option: SpeakerOption, text: string) => void;
@@ -904,7 +777,7 @@ interface PanelRowProps {
 }
 
 /** What a row says for itself to a screen reader, and which keys it takes. */
-function rowLabel(speaker: Speaker, kind: RowKind, person?: Speaker): string {
+function rowLabel(speaker: Speaker, kind: RowKind): string {
 	if (isNamed(speaker) && kind !== "person" && kind !== "me") {
 		// Named during this visit, still in its section.
 		return `${speaker.clusterLabel}, ${speaker.displayName}`;
@@ -914,12 +787,8 @@ function rowLabel(speaker: Speaker, kind: RowKind, person?: Speaker): string {
 			return isNamed(speaker)
 				? `You, ${speaker.displayName}`
 				: "You spoke on the mic. Name yourself";
-		case "check":
-			return `${speaker.clusterLabel}. ${suggestionReason(speaker)}`;
 		case "need":
 			return `${speaker.clusterLabel}, needs a name`;
-		case "also":
-			return `${speaker.clusterLabel}. Also ${person?.displayName ?? speaker.displayName}?`;
 		case "dismissed":
 			return `${speaker.clusterLabel}, not a person`;
 		case "voice":
@@ -933,11 +802,9 @@ function rowLabel(speaker: Speaker, kind: RowKind, person?: Speaker): string {
 
 const KEYS: Record<RowKind, string> = {
 	me: "Enter",
-	check: "Enter Y N P",
 	need: "Enter P",
 	person: "Enter P",
 	voice: "Enter P",
-	also: "Enter Y N P",
 	dismissed: "Enter R P",
 };
 
@@ -960,13 +827,12 @@ function KeyHint({ children }: { children: string }) {
  * row's keys, hinted while the row has keyboard focus, or the pointer),
  * with the voice's evidence (the clip's own words, its clip) on screen
  * while it is named, the field under them. A row named during the visit
- * is done: it opens again to correct the name, and offers no second Yes.
+ * is done: it opens again to correct the name.
  * A voice that is not a person reads so, with Restore.
  */
 function PanelRow({
 	speaker,
 	kind,
-	person,
 	speakers,
 	editing,
 	saving,
@@ -976,8 +842,6 @@ function PanelRow({
 	onFocus,
 	onKeyDown,
 	onName,
-	onConfirm,
-	onReject,
 	onAction,
 	onSubmit,
 	onCancel,
@@ -987,19 +851,14 @@ function PanelRow({
 }: PanelRowProps) {
 	const named = isNamed(speaker);
 	// Settled during this visit: confirmed, but still listed with the work.
-	const done =
-		named &&
-		(kind === "me" || kind === "check" || kind === "need" || kind === "also");
+	const done = named && (kind === "me" || kind === "need");
 	// A confirmed person's line shows while they are renamed, as evidence.
 	const evidence = !((kind === "person" || kind === "me") && !editing);
 	const said = evidence ? quote(speaker) : "";
 	// Without an exact quote, the words near the clip, never in quotes.
 	const near = evidence ? context(speaker) : "";
-	// The whole row opens naming, except where Yes and No, or Restore, sit.
-	const opens =
-		(done || (kind !== "check" && kind !== "also" && kind !== "dismissed")) &&
-		!editing &&
-		saving === undefined;
+	// The whole row opens naming, except where Restore sits.
+	const opens = kind !== "dismissed" && !editing && saving === undefined;
 
 	const title: ReactNode =
 		kind === "dismissed" ? (
@@ -1057,24 +916,6 @@ function PanelRow({
 			<Badge className="min-w-0" size="chip" variant="dashed">
 				<span className="truncate">{speaker.clusterLabel}</span>
 			</Badge>
-		) : kind === "check" ? (
-			<>
-				<span className="shrink-0 font-medium text-title">
-					{speaker.clusterLabel}
-				</span>
-				<span className="min-w-0 truncate text-meta text-muted-foreground">
-					{suggestionReason(speaker)}
-				</span>
-			</>
-		) : kind === "also" ? (
-			<>
-				<span className="min-w-0 truncate font-medium text-title">
-					Also {person?.displayName}?
-				</span>
-				<span className="shrink-0 text-meta text-muted-foreground">
-					{speaker.clusterLabel}
-				</span>
-			</>
 		) : kind === "voice" ? (
 			<span className="min-w-0 truncate text-title">
 				{speaker.clusterLabel}
@@ -1094,8 +935,7 @@ function PanelRow({
 		);
 
 	const avatar =
-		kind === "voice" || kind === "also" || kind === "me" ? null : kind ===
-			"dismissed" ? (
+		kind === "voice" || kind === "me" ? null : kind === "dismissed" ? (
 			// Grey, without the unnamed voice's question mark.
 			<Avatar aria-hidden="true" icon={<UserXIcon />} size="lg" unknown />
 		) : (
@@ -1136,38 +976,6 @@ function PanelRow({
 					<KeyHint>R</KeyHint>
 				</Button>
 			</div>
-		) : (kind === "check" || kind === "also") &&
-			!done &&
-			saving === undefined &&
-			!editing ? (
-			<div className="mt-1.5 flex gap-2">
-				<Button
-					data-testid={`speakers-popover-yes-${speaker.id}`}
-					onClick={(event) => {
-						event.stopPropagation();
-						onConfirm();
-					}}
-					size="xs"
-					tabIndex={-1}
-					variant="outline"
-				>
-					{kind === "also" ? "Same person" : "Yes"}
-					<KeyHint>Y</KeyHint>
-				</Button>
-				<Button
-					data-testid={`speakers-popover-no-${speaker.id}`}
-					onClick={(event) => {
-						event.stopPropagation();
-						onReject();
-					}}
-					size="xs"
-					tabIndex={-1}
-					variant="ghost"
-				>
-					{kind === "also" ? "Someone else" : "No"}
-					<KeyHint>N</KeyHint>
-				</Button>
-			</div>
 		) : null;
 
 	return (
@@ -1179,7 +987,7 @@ function PanelRow({
 			{/* biome-ignore lint/a11y/useSemanticElements: a row of the panel holds its own buttons, so it cannot be one; it is one tab stop with keys. */}
 			<div
 				aria-keyshortcuts={done ? "Enter P" : KEYS[kind]}
-				aria-label={rowLabel(speaker, kind, person)}
+				aria-label={rowLabel(speaker, kind)}
 				className={cn(
 					"group/row flex min-w-0 gap-2.5 rounded-md px-2 py-1.5",
 					focusRowClass,

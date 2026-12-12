@@ -442,13 +442,19 @@ const SPEAKERS_STATES: readonly SpeakersState[] = [
 	],
 	["split", "scenario=speakers-split", openSpeakers],
 	[
-		// Same person combines at once; the toast offers Undo, and the voice
-		// nests under Nicolai's with Separate again.
+		// Nicolai picked for his matched voice combines at once; the toast
+		// offers Undo, and the voice nests under Nicolai's with Separate again.
 		"combine-undo",
 		"scenario=speakers-split",
 		async (page) => {
 			await openSpeakers(page);
-			await page.getByRole("button", { name: "Same person" }).click();
+			// Speaker 4, matched to Nicolai.
+			await page
+				.getByTestId(
+					"speakers-popover-name-00000000-0000-0000-0000-000000000017",
+				)
+				.click();
+			await page.getByRole("option", { name: /^Nicolai/ }).click();
 			await expect(page.getByTestId("toast")).toContainText(
 				"Speaker 4 combined with Nicolai.",
 			);
@@ -512,19 +518,16 @@ const SPEAKERS_STATES: readonly SpeakersState[] = [
 		"transcript",
 		"scenario=speakers-partly&tab=transcript",
 		async (page) => {
-			await expect(
-				page.getByTestId(/^speaker-suggested-/).first(),
-			).toBeVisible();
+			await expect(transcriptName(page, "Anna")).toBeVisible();
 		},
 	],
 	[
+		// A voice match reads as a confirmed name.
 		"transcript-tooltip",
 		"scenario=speakers-partly&tab=transcript",
 		async (page) => {
 			await transcriptName(page, "Anna").hover();
-			await expect(
-				page.getByText("Sounds like Anna · strong. Click to confirm or change"),
-			).toBeVisible();
+			await expect(page.getByText("Click to change")).toBeVisible();
 		},
 	],
 	[
@@ -635,34 +638,19 @@ const SPEAKERS_STATES: readonly SpeakersState[] = [
 			await expect(page.getByRole("option").first()).toBeVisible();
 		},
 	],
-	// The voice match's strength in words: "Sounds like Anna · likely".
-	["likely", "scenario=speakers-likely", openSpeakers],
 	[
-		// N on the voice match: the suggestion goes, the voice moves to Need
-		// names and its field opens without Anna.
+		// A voice match changed: its field, named like a confirmed one.
 		"rejected",
 		"scenario=speakers-partly",
 		async (page) => {
-			await page.getByTestId("speakers-trigger").focus();
-			await page.keyboard.press("Enter");
-			await expect(page.getByTestId("speakers-panel")).toBeVisible();
-			await page.keyboard.press("n");
+			await openSpeakers(page);
+			await page
+				.getByTestId(
+					"speakers-popover-name-00000000-0000-0000-0000-000000000016",
+				)
+				.click();
 			await expect(page.getByRole("combobox")).toBeFocused();
 			await expect(page.getByRole("option").first()).toBeVisible();
-		},
-	],
-	[
-		// After No, typing her name offers Anna again.
-		"rejected-typed",
-		"scenario=speakers-partly",
-		async (page) => {
-			await page.getByTestId("speakers-trigger").focus();
-			await page.keyboard.press("Enter");
-			await expect(page.getByTestId("speakers-panel")).toBeVisible();
-			await page.keyboard.press("n");
-			await expect(page.getByRole("combobox")).toBeFocused();
-			await page.keyboard.type("Ann");
-			await expect(page.getByRole("option", { name: /Anna/ })).toBeVisible();
 		},
 	],
 	[

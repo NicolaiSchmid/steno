@@ -17,10 +17,8 @@ import {
 	placements,
 	quote,
 	type Speaker,
-	suggestionReason,
 	type Turn,
 	turnSegments,
-	unsuggested,
 } from "./speaker-names";
 
 const id = (n: number) =>
@@ -71,7 +69,7 @@ describe("pillState", () => {
 		).toBe("none");
 	});
 
-	it("is amber with up to two avatars once anything is named or suggested", () => {
+	it("is amber with up to two avatars once anyone is named, a voice match included", () => {
 		const state = pillState(
 			[
 				voice(1, "confirmed", "Nicolai", 1),
@@ -85,8 +83,8 @@ describe("pillState", () => {
 		);
 		expect(state.kind).toBe("needs");
 		if (state.kind === "needs") {
-			// Speaker 4 and Me need names, and Anna's suggestion a check.
-			expect(state.count).toBe(3);
+			// Speaker 4 and Me need names; Anna's voice match reads as named.
+			expect(state.count).toBe(2);
 			expect(state.avatars.map((speaker) => speaker.displayName)).toEqual([
 				"Nicolai",
 				"Jérôme",
@@ -94,14 +92,20 @@ describe("pillState", () => {
 		}
 	});
 
-	it("asks to check when only suggestions are left, then lists the people", () => {
+	it("counts a voice match as named: nothing to check, it lists the people", () => {
+		const matched = pillState(
+			[voice(1, "confirmed", "Nicolai", 1), voice(2, "suggested", "Anna", 3)],
+			true,
+			false,
+		);
+		expect(matched.kind).toBe("done");
+		if (matched.kind === "done") {
+			expect(peopleLabel(matched.avatars)).toBe("Nicolai, Anna");
+		}
+		// Matched only, nobody confirmed: named all the same.
 		expect(
-			pillState(
-				[voice(1, "confirmed", "Nicolai", 1), voice(2, "suggested", "Anna", 3)],
-				true,
-				false,
-			),
-		).toMatchObject({ kind: "check", count: 1 });
+			pillState([voice(2, "suggested", "Anna", 3)], true, false).kind,
+		).toBe("done");
 		const done = pillState(
 			[
 				voice(1, "confirmed", "Nicolai Schmid", 1),
@@ -136,17 +140,29 @@ describe("panelLayout", () => {
 		voice(6, "unknown"),
 	];
 
-	it("puts Me, the matches, the unnamed and the people in their sections", () => {
+	it("puts Me, the unnamed and the people, voice matches among them, in their sections", () => {
 		const layout = panelLayout(speakers);
 		expect(layout.me?.id).toBe(ME.id);
-		expect(layout.check.map((speaker) => speaker.id)).toEqual([id(2)]);
 		expect(layout.need.map((speaker) => speaker.id)).toEqual([id(3), id(6)]);
-		expect(layout.people).toHaveLength(1);
+		expect(layout.people.map(({ speaker }) => speaker.id)).toEqual([
+			id(1),
+			id(2),
+		]);
+		// A voice matched to Nicolai nests under him like his confirmed one.
 		expect(layout.people[0]?.voices.map((speaker) => speaker.id)).toEqual([
+			id(4),
 			id(5),
 		]);
-		expect(layout.people[0]?.also.map((speaker) => speaker.id)).toEqual([
-			id(4),
+	});
+
+	it("nests two voices matched to one person under the first", () => {
+		const layout = panelLayout([
+			voice(1, "suggested", "Anna", 3),
+			voice(2, "suggested", "Anna", 3),
+		]);
+		expect(layout.people.map(({ speaker }) => speaker.id)).toEqual([id(1)]);
+		expect(layout.people[0]?.voices.map((speaker) => speaker.id)).toEqual([
+			id(2),
 		]);
 	});
 
@@ -156,7 +172,7 @@ describe("panelLayout", () => {
 			speaker.id === id(3)
 				? voice(3, "confirmed", "Jérôme", 2)
 				: speaker.id === id(2)
-					? voice(2, "confirmed", "Anna", 3)
+					? voice(2, "unknown")
 					: speaker,
 		);
 		const layout = panelLayout(after, frozen);
@@ -164,13 +180,14 @@ describe("panelLayout", () => {
 			"Jérôme",
 			"Speaker 6",
 		]);
-		expect(layout.check.map((speaker) => speaker.displayName)).toEqual([
-			"Anna",
-		]);
-		// Without the frozen places they would move to Speakers.
-		expect(panelLayout(after).people.map(({ speaker }) => speaker.id)).toEqual([
+		// Anna's name removed during the visit: still under Speakers.
+		expect(layout.people.map(({ speaker }) => speaker.id)).toEqual([
 			id(1),
 			id(2),
+		]);
+		// Without the frozen places they would move.
+		expect(panelLayout(after).people.map(({ speaker }) => speaker.id)).toEqual([
+			id(1),
 			id(3),
 		]);
 	});
@@ -178,10 +195,14 @@ describe("panelLayout", () => {
 	it("drops a voice the host merged away", () => {
 		const frozen = placements(speakers);
 		const merged = speakers.filter((speaker) => speaker.id !== id(4));
-		expect(panelLayout(merged, frozen).people[0]?.also).toEqual([]);
+		expect(
+			panelLayout(merged, frozen).people[0]?.voices.map(
+				(speaker) => speaker.id,
+			),
+		).toEqual([id(5)]);
 	});
 
-	it("advances to the next unnamed voice, never a suggestion, never wrapping", () => {
+	it("advances to the next unnamed voice, never a voice match, never wrapping", () => {
 		const layout = panelLayout(speakers);
 		expect(panelRows(layout)[0]?.id).toBe(ME.id);
 		expect(nextToName(layout, ME.id)?.id).toBe(id(3));
@@ -276,49 +297,25 @@ describe("groupOptions", () => {
 		);
 	});
 
-	it("leaves out the excluded person", () => {
-		const groups = groupOptions(
-			options,
-			"",
-			voice(2, "unknown"),
-			speakers,
-			person(1),
-		);
-		expect(groups.some((group) => group.id === "also")).toBe(false);
-	});
-
-	it("offers the excluded person again once their name is typed", () => {
-		const groups = groupOptions(
-			options,
-			"Nic",
-			voice(2, "unknown"),
-			speakers,
-			person(1),
-		);
-		expect(
-			groups.find((group) => group.id === "also")?.rows[0]?.option.label,
-		).toBe("Nicolai");
-		// Said No to as a voice match: typed, a person, not a suggestion.
-		const anna = groupOptions(
-			options,
-			"Ann",
-			voice(2, "unknown"),
-			speakers,
-			person(3),
-		);
-		expect(anna.find((group) => group.id === "suggested")?.rows).toEqual([
-			expect.objectContaining({ reason: "Invited" }),
+	it("shows the person a voice is matched to as Current, and combines only with a confirmed voice", () => {
+		const anna = voice(2, "suggested", "Anna", 3);
+		const groups = groupOptions(options, "", anna, [
+			speakers[0] as Speaker,
+			anna,
 		]);
+		expect(groups.find((group) => group.id === "people")?.rows[0]).toEqual(
+			expect.objectContaining({
+				option: expect.objectContaining({ label: "Anna" }),
+				reason: "Current",
+			}),
+		);
+		// Nicolai only matched, not confirmed: the host would not combine.
+		const matched = voice(1, "suggested", "Nicolai", 1);
 		expect(
-			anna
-				.find((group) => group.id === "people")
-				?.rows.map((row) => row.option.label),
-		).toContain("Anna");
-		// Whitespace is not typing: still left out.
-		expect(
-			groupOptions(options, "  ", voice(2, "unknown"), speakers, person(1))
-				.flatMap((group) => group.rows)
-				.some((row) => row.option.personID === person(1)),
+			groupOptions(options, "", voice(2, "unknown"), [
+				matched,
+				voice(2, "unknown"),
+			]).some((group) => group.id === "also"),
 		).toBe(false);
 	});
 });
@@ -387,14 +384,6 @@ describe("the evidence and the reasons", () => {
 	});
 
 	it("says how strongly a voice matches, in words", () => {
-		const anna = {
-			...voice(3, "suggested", "Anna", 3),
-			suggestionName: "Anna",
-		};
-		expect(suggestionReason(anna)).toBe("Sounds like Anna");
-		expect(suggestionReason({ ...anna, suggestionStrength: "likely" })).toBe(
-			"Sounds like Anna · likely",
-		);
 		expect(
 			optionReason({
 				kind: "person",
@@ -414,23 +403,12 @@ describe("the evidence and the reasons", () => {
 			}),
 		).toBeUndefined();
 	});
-
-	it("drops a suggestion answered No as the host republishes it", () => {
-		const anna = {
-			...voice(3, "suggested", "Anna", 3),
-			suggestionName: "Anna",
-			suggestionStrength: "strong" as const,
-		};
-		expect(unsuggested(anna)).toEqual({
-			...voice(3, "unknown"),
-		});
-	});
 });
 
 describe("a paragraph's scope", () => {
-	it("opens on All while the voice is unnamed or suggested, on This paragraph once confirmed", () => {
+	it("opens on All while the voice is unnamed, on This paragraph once named, a voice match included", () => {
 		expect(defaultScope(voice(1, "unknown"))).toBe("voice");
-		expect(defaultScope(voice(2, "suggested", "Anna", 3))).toBe("voice");
+		expect(defaultScope(voice(2, "suggested", "Anna", 3))).toBe("turn");
 		expect(defaultScope(voice(3, "confirmed", "Jérôme", 4))).toBe("turn");
 		expect(
 			defaultScope({
@@ -441,12 +419,12 @@ describe("a paragraph's scope", () => {
 		expect(defaultScope(undefined)).toBe("turn");
 	});
 
-	it("names All by the voice, the person once confirmed, yours for Me", () => {
+	it("names All by the voice, the person once named, yours for Me", () => {
 		expect(allScopeLabel(voice(2, "unknown"), 4)).toBe(
 			"All 4 paragraphs of Speaker 2",
 		);
 		expect(allScopeLabel(voice(2, "suggested", "Anna", 3), 4)).toBe(
-			"All 4 paragraphs of Speaker 2",
+			"All 4 paragraphs of Anna",
 		);
 		expect(allScopeLabel(voice(2, "confirmed", "Nicolai", 1), 4)).toBe(
 			"All 4 paragraphs of Nicolai",
@@ -485,7 +463,6 @@ describe("a paragraph's scope", () => {
 			"",
 			voice(2, "unknown"),
 			[nicolai, voice(2, "unknown")],
-			undefined,
 			"turn",
 		);
 		expect(also?.id).toBe("also");
@@ -559,7 +536,7 @@ describe("combined voices", () => {
 });
 
 describe("meetingPeopleOptions", () => {
-	it("lists each person named here once, without a suggestion, a dismissed voice or a reason", () => {
+	it("lists each person named here once, a voice match included, without a dismissed voice or a reason", () => {
 		const options = meetingPeopleOptions([
 			voice(1, "confirmed", "Nicolai", 1),
 			voice(2, "suggested", "Anna", 2),
@@ -570,6 +547,7 @@ describe("meetingPeopleOptions", () => {
 		]);
 		expect(options).toEqual([
 			{ kind: "person", label: "Nicolai", personID: person(1) },
+			{ kind: "person", label: "Anna", personID: person(2) },
 			{ kind: "person", label: "Maya", personID: person(4) },
 		]);
 	});
@@ -582,14 +560,7 @@ describe("meetingPeopleOptions", () => {
 			lena,
 			{ kind: "person", label: "Nicolai", personID: person(1) },
 		]);
-		const groups = groupOptions(
-			options,
-			"",
-			undefined,
-			speakers,
-			undefined,
-			"turn",
-		);
+		const groups = groupOptions(options, "", undefined, speakers, "turn");
 		expect(groups.map((group) => group.id)).toEqual(["suggested", "also"]);
 		expect(groups[0]?.rows[0]?.reason).toBe("Invited");
 	});

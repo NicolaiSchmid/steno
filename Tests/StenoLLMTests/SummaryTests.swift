@@ -241,7 +241,7 @@ import Testing
       system.contains(
         "- Speaker 2 (unknown; suggest a name only with evidence from the transcript)"))
     #expect(system.contains("- Speaker 3 = Jérôme"))
-    #expect(system.contains("- Speaker 1 = probably Mara (unconfirmed)"))
+    #expect(system.contains("- Speaker 1 = Mara"))
     #expect(system.contains("- Nicolai (the user, \"me\")"))
     #expect(
       request.messages[1].content.hasPrefix("Transcript:\nSpeaker 1: okay lass uns anfangen."))

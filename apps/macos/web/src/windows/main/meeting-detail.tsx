@@ -58,7 +58,7 @@ import { NotesTab } from "./notes-tab";
 import { ProcessingCard } from "./processing-card";
 import { RecorderBar } from "./recorder-notices";
 import { regenerateTitle } from "./regenerate-title";
-import { DIARIZE_STAGE } from "./speaker-names";
+import { DIARIZE_STAGE, isNamed } from "./speaker-names";
 import { SpeakersPopover } from "./speakers-popover";
 import { SummaryTab } from "./summary-tab";
 import { TagEditor } from "./tag-editor";
@@ -74,24 +74,24 @@ function isTab(value: unknown): value is Tab {
 
 /**
  * The speaker the `picker` flag opens the transcript's picker on: the first
- * unconfirmed one who speaks in the transcript, else the first unconfirmed
- * one.
+ * unnamed one (`isNamed`) who speaks in the transcript, else the first
+ * unnamed one.
  */
 function firstPickable(detail: MeetingDetailSnapshot) {
-	const unconfirmed = detail.speakers.filter(
-		(speaker) => speaker.assignment !== "confirmed" && !speaker.dismissed,
+	const unnamed = detail.speakers.filter(
+		(speaker) => !isNamed(speaker) && !speaker.dismissed,
 	);
 	return (
-		unconfirmed.find((speaker) =>
+		unnamed.find((speaker) =>
 			detail.transcript.some((turn) => turn.speakerID === speaker.id),
-		) ?? unconfirmed[0]
+		) ?? unnamed[0]
 	);
 }
 
 export interface MeetingDetailProps {
 	/** Opens the actions menu on mount (the screens). */
 	initialMenuOpen?: boolean;
-	/** Opens the speaker picker on the first unconfirmed speaker on mount. */
+	/** Opens the speaker picker on the first unnamed speaker on mount. */
 	initialPickerOpen?: boolean;
 }
 

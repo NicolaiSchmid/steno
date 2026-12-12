@@ -210,7 +210,7 @@ export function StoriesPage() {
 				)}
 			</ThemePair>
 
-			<ThemePair title="Button: pill, the speakers pill's four looks">
+			<ThemePair title="Button: pill, the speakers pill's three looks">
 				{() => (
 					<>
 						<Button size="pill" variant="dashed">
@@ -224,9 +224,6 @@ export function StoriesPage() {
 								<Avatar name="Unnamed" size="sm" unknown />
 							</AvatarStack>
 							2 need names
-						</Button>
-						<Button size="pill" variant="outline">
-							Check 1 name
 						</Button>
 						<Button size="pill" variant="ghost-muted">
 							Nicolai, Anna

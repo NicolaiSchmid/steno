@@ -97,29 +97,26 @@ describe("TranscriptTab", () => {
 		expect(name).toHaveFocus();
 	});
 
-	it("marks a suggested name with a ? and says why", async () => {
+	it("reads a voice match as the name, asking nothing", async () => {
 		const user = userEvent.setup();
 		const harness = await createBridgeHarness();
 		renderWithBridge(<TranscriptTab detail={await detail()} />, harness);
 		const name = screen.getAllByTestId(`speaker-picker-${ANNA}`)[0];
-		if (!name) throw new Error("no suggested turn");
-		expect(name).toHaveTextContent("Anna?");
-		expect(name).toHaveAccessibleName(
-			"Anna, suggested. Sounds like Anna · strong. Click to confirm or change",
-		);
+		if (!name) throw new Error("no matched turn");
+		expect(name).toHaveTextContent(/^Anna$/);
+		expect(name).toHaveAccessibleName("Anna");
+		expect(screen.queryByTestId(`speaker-suggested-${ANNA}`)).toBeNull();
 		await user.click(name);
-		// The "?" is the grey bubble of the pill and the avatars, decoration only.
-		expect(
-			screen.getAllByTestId(`speaker-suggested-${ANNA}`)[0],
-		).toHaveAttribute("aria-hidden", "true");
 		const panel = await screen.findByTestId(`speaker-panel-${ANNA}`);
-		expect(panel).toHaveTextContent("Sounds like Anna");
-		// A suggested voice counts as unnamed: All.
+		expect(panel).not.toHaveTextContent("Sounds like Anna");
+		expect(within(panel).queryByRole("button", { name: "Yes" })).toBeNull();
+		// Named, so the panel opens on this paragraph, as for a confirmed voice.
 		expect(
-			within(panel).getByRole("radio", { name: "All of Speaker 3" }),
+			within(panel).getByRole("radio", { name: "This paragraph" }),
 		).toBeChecked();
-		await user.click(within(panel).getByRole("button", { name: "Yes" }));
-		expect(callsTo(harness.transport, "speakers.select")).toHaveLength(1);
+		expect(
+			within(panel).getByRole("radio", { name: "All of Anna" }),
+		).toBeVisible();
 	});
 
 	it("keeps the names one tab stop, the arrows moving between them", async () => {
@@ -179,29 +176,55 @@ describe("TranscriptTab", () => {
 		expect(screen.getAllByText(turn?.text ?? "").length).toBeGreaterThan(0);
 	});
 
-	it("says No to a suggestion from the turn's panel", async () => {
+	it("says No to a voice match changed to someone else, then names the voice", async () => {
 		const user = userEvent.setup();
 		const harness = await createBridgeHarness();
 		renderWithBridge(<TranscriptTab detail={await detail()} />, harness);
 		const name = screen.getAllByTestId(`speaker-picker-${ANNA}`)[0];
-		if (!name) throw new Error("no suggested turn");
+		if (!name) throw new Error("no matched turn");
 		await user.click(name);
-		await user.click(await screen.findByTestId(`speaker-panel-no-${ANNA}`));
+		const panel = await screen.findByTestId(`speaker-panel-${ANNA}`);
+		await user.click(within(panel).getByRole("radio", { name: "All of Anna" }));
+		await user.click(
+			await within(panel).findByRole("option", { name: /^Nicolai/ }),
+		);
+		// The No first, so Anna is not matched to this voice again.
+		await vi.waitFor(() =>
+			expect(
+				harness.transport.calls
+					.map((call) => call.method)
+					.filter((method) =>
+						["speakers.reject", "speakers.select"].includes(method),
+					),
+			).toEqual(["speakers.reject", "speakers.select"]),
+		);
 		expect(callsTo(harness.transport, "speakers.reject")).toEqual([
 			{
 				method: "speakers.reject",
-				params: {
-					speakerID: ANNA,
-					personID: "00000000-0000-0000-0000-00000000000C",
-				},
+				params: { speakerID: ANNA, personID: ANNA_PERSON },
 			},
 		]);
-		// The suggestion goes at once; the field offers everyone else.
-		expect(screen.queryByTestId(`speaker-panel-yes-${ANNA}`)).toBeNull();
-		const options = await screen.findAllByRole("option");
-		expect(
-			options.some((option) => option.textContent?.startsWith("AAnna")),
-		).toBe(false);
+	});
+
+	it("says No to a voice match whose name is removed", async () => {
+		const user = userEvent.setup();
+		const harness = await createBridgeHarness();
+		renderWithBridge(<TranscriptTab detail={await detail()} />, harness);
+		const name = screen.getAllByTestId(`speaker-picker-${ANNA}`)[0];
+		if (!name) throw new Error("no matched turn");
+		await user.click(name);
+		const panel = await screen.findByTestId(`speaker-panel-${ANNA}`);
+		await user.click(within(panel).getByRole("radio", { name: "All of Anna" }));
+		await user.click(await screen.findByTestId("speaker-action-clear"));
+		await vi.waitFor(() =>
+			expect(callsTo(harness.transport, "speakers.reject")).toEqual([
+				{
+					method: "speakers.reject",
+					params: { speakerID: ANNA, personID: ANNA_PERSON },
+				},
+			]),
+		);
+		expect(callsTo(harness.transport, "speakers.clear")).toHaveLength(0);
 	});
 });
 
@@ -416,9 +439,7 @@ describe("a paragraph's panel", () => {
 		expect(within(panel).queryByRole("radiogroup")).toBeNull();
 		expect(panel).toHaveTextContent(TURN_SCOPE_LINE);
 		expect(screen.queryByTestId(/^speaker-action-/)).toBeNull();
-		// Nothing typed lists only the people named here; Anna is found by typing.
-		expect(screen.queryByRole("option", { name: /^Anna/ })).toBeNull();
-		await user.type(within(panel).getByRole("combobox"), "Ann");
+		// Nothing typed lists the people named here, Anna's voice match too.
 		await user.click(await screen.findByRole("option", { name: /^Anna/ }));
 		expect(
 			callsTo(harness.transport, "transcript.setTurnSpeaker")[0]?.params,
@@ -520,8 +541,9 @@ describe("scopeLine", () => {
 		const { speakers } = await detail();
 		const [nicolai, , anna] = speakers;
 		if (!nicolai || !anna) throw new Error("fixture speakers");
+		// A voice match reads as named.
 		expect(scopeLine(anna, 3)).toBe(
-			"Changes all 3 paragraphs of Speaker 3 in this meeting.",
+			"Changes all 3 paragraphs of Anna (Speaker 3) in this meeting.",
 		);
 		expect(scopeLine(nicolai, 2)).toBe(
 			"Changes all 2 paragraphs of Nicolai (Speaker 1) in this meeting.",
@@ -529,7 +551,7 @@ describe("scopeLine", () => {
 		expect(scopeLine({ ...nicolai, clusterLabel: "Me" }, 4)).toBe(
 			"Changes all 4 paragraphs of Nicolai (you) in this meeting.",
 		);
-		expect(scopeLine(anna, 1)).toBe(
+		expect(scopeLine({ ...anna, assignment: "unknown" }, 1)).toBe(
 			"Changes Speaker 3’s only paragraph in this meeting.",
 		);
 		expect(scopeLine(nicolai, 1)).toBe(

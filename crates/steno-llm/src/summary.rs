@@ -712,10 +712,11 @@ impl<Tz: TimeZone> SummaryPromptBuilder<Tz> {
         else {
             return " (unknown; suggest a name only with evidence from the transcript)".to_owned();
         };
+        // A voice match reads as the name, as the app shows it: it is right
+        // nearly always, and the user corrects it where it is not.
         match speaker.assignment {
-            SpeakerAssignment::Confirmed { .. } => format!(" = {}", person.display_name),
-            SpeakerAssignment::Suggested { .. } => {
-                format!(" = probably {} (unconfirmed)", person.display_name)
+            SpeakerAssignment::Confirmed { .. } | SpeakerAssignment::Suggested { .. } => {
+                format!(" = {}", person.display_name)
             }
             SpeakerAssignment::Unknown => String::new(),
         }

@@ -30,10 +30,23 @@ export function isMe(speaker: Pick<Speaker, "clusterLabel">): boolean {
 	return speaker.clusterLabel === ME_LABEL;
 }
 
+/**
+ * Whether the voice reads as a person: confirmed, or matched by voice
+ * (`suggested`). A voice match is right nearly always, so the page shows it
+ * exactly as a confirmed name and asks nothing; it stays a suggestion in
+ * the store (only the user's own pick teaches the voice memory), and
+ * changing it records the No (`isSuggested`).
+ */
 export function isNamed(speaker: Speaker): boolean {
+	return speaker.assignment !== "unknown";
+}
+
+/** Named by the user, as the host combines voices: a voice match is not. */
+export function isConfirmed(speaker: Speaker): boolean {
 	return speaker.assignment === "confirmed";
 }
 
+/** Named by a voice match only, not yet by the user. */
 export function isSuggested(speaker: Speaker): boolean {
 	return speaker.assignment === "suggested";
 }
@@ -60,32 +73,6 @@ export function firstName(name: string): string {
 /** A voice match's strength as a word after its reason: " · strong". */
 function strengthSuffix(strength: VoiceStrength | undefined): string {
 	return strength ? ` · ${strength}` : "";
-}
-
-/**
- * Why a suggestion is offered, in the host's words, with how strongly the
- * voice matches: "Sounds like Anna · strong".
- */
-export function suggestionReason(speaker: Speaker): string {
-	return `Sounds like ${speaker.suggestionName ?? speaker.displayName}${strengthSuffix(speaker.suggestionStrength)}`;
-}
-
-/**
- * The voice back to unnamed, as the host republishes it after a No: no
- * person, no suggestion, its label for a name.
- */
-export function unsuggested(speaker: Speaker): Speaker {
-	const {
-		suggestionName: _name,
-		suggestionStrength: _strength,
-		personID: _person,
-		...rest
-	} = speaker;
-	return {
-		...rest,
-		assignment: "unknown",
-		displayName: speaker.clusterLabel,
-	};
 }
 
 /** What the transcript's name and the field's placeholder call a voice. */
@@ -122,8 +109,7 @@ export type PickScope = "turn" | "voice";
 
 /**
  * The scope a turn's panel opens on (S2): all of the voice while it is
- * unnamed or only suggested, this paragraph once it is confirmed (Me
- * included). A turn without a voice has only this paragraph.
+ * unnamed, this paragraph once it is named (Me included). A turn without a voice has only this paragraph.
  */
 export function defaultScope(speaker: Speaker | undefined): PickScope {
 	return speaker && !isNamed(speaker) ? "voice" : "turn";
@@ -131,7 +117,7 @@ export function defaultScope(speaker: Speaker | undefined): PickScope {
 
 /**
  * The segmented choice's All: "All 4 paragraphs of Speaker 2", of the
- * confirmed person by name ("All 4 paragraphs of Nicolai"), "All of yours"
+ * named person by name ("All 4 paragraphs of Nicolai"), "All of yours"
  * for Me, and "All of Speaker 2" for a voice with one paragraph.
  */
 export function allScopeLabel(speaker: Speaker, paragraphs: number): string {
@@ -168,7 +154,6 @@ export type PillState =
 	| { kind: "finding" }
 	| { kind: "none" }
 	| { kind: "needs"; count: number; avatars: Speaker[] }
-	| { kind: "check"; count: number; avatars: Speaker[] }
 	| { kind: "done"; avatars: Speaker[] };
 
 /** One speaker per person (the first voice), then the unnamed voices. */
@@ -186,13 +171,12 @@ function distinctPeople(speakers: readonly Speaker[]): Speaker[] {
 
 /**
  * What the header pill says. While the pipeline finds the meeting's
- * speakers it says so; without speech there is no pill. Nobody named and
- * nothing suggested is the dashed "Name speakers"; once anything is named
- * or suggested, every voice not yet confirmed is amber work ("2 need
- * names": an unnamed voice and a suggestion both need a name), and when
- * only suggestions are left it asks to check them. All confirmed, it lists
- * the people. A voice that is not a person counts for nothing; when no
- * voice is a person the pill is done with nobody ("No speakers").
+ * speakers it says so; without speech there is no pill. Nobody named is
+ * the dashed "Name speakers"; once anyone is named (a voice match counts,
+ * `isNamed`), every unnamed voice is amber work ("2 need names"). All
+ * named, it lists the people. A voice that is not a person counts for
+ * nothing; when no voice is a person the pill is done with nobody ("No
+ * speakers").
  */
 export function pillState(
 	all: readonly Speaker[],
@@ -210,22 +194,13 @@ export function pillState(
 		// Every voice is music or noise: nothing to name, nobody to list.
 		return { kind: "done", avatars: [] };
 	}
-	const unknown = speakers.filter(
-		(speaker) => speaker.assignment === "unknown",
-	);
-	const known = distinctPeople(
-		speakers.filter((speaker) => speaker.assignment !== "unknown"),
-	);
+	const unknown = speakers.filter((speaker) => !isNamed(speaker));
+	const known = distinctPeople(speakers.filter(isNamed));
 	if (known.length === 0) {
 		return { kind: "none" };
 	}
-	const avatars = known.slice(0, 2);
-	const suggested = speakers.filter(isSuggested).length;
 	if (unknown.length > 0) {
-		return { kind: "needs", count: unknown.length + suggested, avatars };
-	}
-	if (suggested > 0) {
-		return { kind: "check", count: suggested, avatars };
+		return { kind: "needs", count: unknown.length, avatars: known.slice(0, 2) };
 	}
 	return { kind: "done", avatars: known };
 }
@@ -235,12 +210,7 @@ export function needsLabel(count: number): string {
 	return count === 1 ? "1 needs a name" : `${count} need names`;
 }
 
-/** "Check 1 name", "Check 2 names". */
-export function checkLabel(count: number): string {
-	return count === 1 ? "Check 1 name" : `Check ${count} names`;
-}
-
-/** The confirmed people's first names, four at most, then "+N". */
+/** The named people's first names, four at most, then "+N". */
 export function peopleLabel(people: readonly Speaker[]): string {
 	const names = people
 		.slice(0, 4)
@@ -252,26 +222,23 @@ export function peopleLabel(people: readonly Speaker[]): string {
 /* ---- The panel ----------------------------------------------------------- */
 
 /**
- * Where a speaker sits in the panel: the unnamed-Me line, "Is this right?"
- * (a voice match), "Need names", under a person in "Speakers", as that
- * person's lead row, another confirmed voice of theirs, or a voice that
- * sounds like them ("Also Nicolai?"), or at the bottom under "Not people".
+ * Where a speaker sits in the panel: the unnamed-Me line, "Need names",
+ * under a person in "Speakers", as that person's lead row or another voice
+ * of theirs (a voice match reads as named, so two voices matched to one
+ * person nest the same way), or at the bottom under "Not people".
  */
 export type Placement =
-	| { section: "me" | "check" | "need" | "dismissed" }
-	| { section: "people"; personID: string; role: "lead" | "voice" | "also" };
+	| { section: "me" | "need" | "dismissed" }
+	| { section: "people"; personID: string; role: "lead" | "voice" };
 
 export interface PersonEntry {
 	speaker: Speaker;
-	/** The person's other confirmed voices, nested under the row. */
+	/** The person's other voices, nested under the row. */
 	voices: Speaker[];
-	/** Voices suggested as this person ("Also Nicolai?"). */
-	also: Speaker[];
 }
 
 export interface PanelLayout {
 	me: Speaker | undefined;
-	check: Speaker[];
 	need: Speaker[];
 	people: PersonEntry[];
 	/** Not people: dismissed voices, each with Restore. */
@@ -302,15 +269,7 @@ export function placements(
 		if (isNamed(speaker) || isDismissed(speaker)) {
 			continue;
 		}
-		if (speaker.personID && owners.has(speaker.personID)) {
-			result.set(speaker.id, {
-				section: "people",
-				personID: speaker.personID,
-				role: "also",
-			});
-		} else if (isSuggested(speaker)) {
-			result.set(speaker.id, { section: "check" });
-		} else if (isMe(speaker)) {
+		if (isMe(speaker)) {
 			result.set(speaker.id, { section: "me" });
 		} else {
 			result.set(speaker.id, { section: "need" });
@@ -333,7 +292,6 @@ export function panelLayout(
 	const now = placements(speakers);
 	const layout: PanelLayout = {
 		me: undefined,
-		check: [],
 		need: [],
 		people: [],
 		dismissed: [],
@@ -344,7 +302,7 @@ export function panelLayout(
 	for (const speaker of speakers) {
 		const where = place(speaker);
 		if (where?.section === "people" && where.role === "lead") {
-			const entry = { speaker, voices: [], also: [] };
+			const entry = { speaker, voices: [] };
 			people.set(where.personID, entry);
 			layout.people.push(entry);
 		}
@@ -360,7 +318,7 @@ export function panelLayout(
 			}
 			const entry = people.get(where.personID);
 			if (entry) {
-				entry[where.role === "voice" ? "voices" : "also"].push(speaker);
+				entry.voices.push(speaker);
 			} else {
 				layout.need.push(speaker);
 			}
@@ -392,13 +350,11 @@ function andCombined(speaker: Speaker): (Speaker | CombinedVoice)[] {
 export function panelRows(layout: PanelLayout): (Speaker | CombinedVoice)[] {
 	return [
 		...(layout.me ? andCombined(layout.me) : []),
-		...layout.check.flatMap(andCombined),
 		...layout.need.flatMap(andCombined),
 		...layout.people.flatMap((entry) => [
 			entry.speaker,
 			...entry.voices,
 			...combinedOf(entry),
-			...entry.also,
 		]),
 		...layout.dismissed.flatMap(andCombined),
 	];
@@ -409,7 +365,7 @@ function isSpeakerRow(row: Speaker | CombinedVoice): row is Speaker {
 	return "assignment" in row;
 }
 
-/** The first row with work: unnamed Me, a suggestion, an unnamed voice. */
+/** The first row with work: unnamed Me, an unnamed voice. */
 export function firstWithWork(layout: PanelLayout): Speaker | undefined {
 	return panelRows(layout)
 		.filter(isSpeakerRow)
@@ -418,8 +374,8 @@ export function firstWithWork(layout: PanelLayout): Speaker | undefined {
 
 /**
  * The next unnamed voice after `current` in the panel's order, for naming
- * to move on to once the host took a pick: never a suggestion, never one
- * already named or `pending`, and never wrapping back to the top.
+ * to move on to once the host took a pick: never one already named (a
+ * voice match included) or `pending`, and never wrapping back to the top.
  */
 export function nextToName(
 	layout: PanelLayout,
@@ -433,9 +389,7 @@ export function nextToName(
 		.filter(isSpeakerRow)
 		.find(
 			(speaker) =>
-				speaker.assignment === "unknown" &&
-				!isDismissed(speaker) &&
-				!pending.has(speaker.id),
+				!isNamed(speaker) && !isDismissed(speaker) && !pending.has(speaker.id),
 		);
 }
 
@@ -531,12 +485,9 @@ export function meetingPeopleOptions(
  * "Sounds like" is voice evidence), Also speaking here (people who already
  * own another confirmed voice of this meeting, from the snapshot's
  * `personID`, each saying which voice it would combine with), People
- * ("Recent" while nothing is typed; the person a confirmed voice already
- * is leads it as "Current"), and the row that creates the typed name.
- * `excluded` leaves out the person the user just said No to, while
- * nothing is typed: typed, they are offered again among the people, never
- * as a suggestion, as the hosts offer a person answered No for this voice
- * only when typed. For one paragraph (`scope` "turn") nothing combines:
+ * ("Recent" while nothing is typed; the person a named voice already is,
+ * a voice match included, leads it as "Current"), and the row that
+ * creates the typed name. For one paragraph (`scope` "turn") nothing combines:
  * the paragraph joins that person's voice, so no row says it combines.
  * `speaker` is none for a turn without a voice.
  */
@@ -545,7 +496,6 @@ export function groupOptions(
 	query: string,
 	speaker: Speaker | undefined,
 	speakers: readonly Speaker[],
-	excluded?: string,
 	scope: PickScope = "voice",
 ): OptionGroup[] {
 	const typed = query.trim() !== "";
@@ -562,21 +512,16 @@ export function groupOptions(
 		OptionGroup,
 	];
 	for (const option of options) {
-		if (!typed && option.personID && option.personID === excluded) {
-			continue;
-		}
+		// Only a confirmed voice combines (the host's `wouldCombine`).
 		const owner = option.personID
 			? speakers.find(
 					(other) =>
 						other.id !== speaker?.id &&
-						isNamed(other) &&
+						isConfirmed(other) &&
 						other.personID === option.personID,
 				)
 			: undefined;
-		// Said No to and typed again: a person to pick, no longer a suggestion.
-		const answered =
-			option.personID !== undefined && option.personID === excluded;
-		const reason = answered ? undefined : optionReason(option);
+		const reason = optionReason(option);
 		const color = optionColor(option, speakers);
 		const colorIndex = color === undefined ? {} : { colorIndex: color };
 		if (option.kind === "create") {
@@ -591,7 +536,7 @@ export function groupOptions(
 			option.personID &&
 			option.personID === speaker.personID
 		) {
-			// Who the voice is confirmed as already: no suggestion of itself.
+			// Who the voice is named as already: no suggestion of itself.
 			people.rows.unshift({ option, reason: "Current", ...colorIndex });
 		} else if (owner) {
 			also.rows.push(

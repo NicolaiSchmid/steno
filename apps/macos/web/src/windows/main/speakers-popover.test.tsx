@@ -112,9 +112,10 @@ const row = (id: string) => screen.getByTestId(`speakers-popover-name-${id}`);
 describe("the speakers pill", () => {
 	it.each([
 		["speakers-none", /^Name speakers$/],
-		// Speaker 4 needs a name and Anna's suggestion a check: both count.
-		["", "2 need names"],
-		["speakers-check", "Check 1 name"],
+		// Speaker 4 needs a name; Anna's voice match reads as named.
+		["", "1 needs a name"],
+		// Only a voice match left: nothing to check, the people listed.
+		["speakers-check", "Nicolai, Jérôme, Anna"],
 		["speakers-done", "Nicolai, Jérôme, Anna"],
 	])("in %s reads %s", async (scenario, words) => {
 		await render(scenario);
@@ -162,14 +163,19 @@ describe("the speakers pill", () => {
 });
 
 describe("the speakers panel", () => {
-	it("lists the work first: the voice match, then the unnamed, then the people", async () => {
+	it("lists the work first, then the people, a voice match among them as named", async () => {
 		const { panel } = await open();
 		expect(
 			within(panel)
 				.getAllByRole("heading")
 				.map((heading) => heading.textContent),
-		).toEqual(["Is this right?", "Need names", "Speakers"]);
-		expect(row(ANNA)).toHaveTextContent("Speaker 3Sounds like Anna");
+		).toEqual(["Need names", "Speakers"]);
+		expect(screen.getByTestId("speakers-section-people")).toContainElement(
+			row(ANNA),
+		);
+		expect(row(ANNA)).toHaveAccessibleName("Anna");
+		expect(row(ANNA)).not.toHaveTextContent(/Sounds like|\?/);
+		expect(within(row(ANNA)).queryByRole("button", { name: /Yes/ })).toBeNull();
 		// A voice without a clip keeps its slot, disabled, and says so on screen.
 		expect(
 			within(row(UNNAMED)).getByRole("button", { name: "No sample" }),
@@ -188,41 +194,43 @@ describe("the speakers panel", () => {
 
 	it("opens on the first row with work, one tab stop, the arrows between rows", async () => {
 		const { user } = await open();
-		expect(row(ANNA)).toHaveFocus();
-		expect(row(ANNA)).toHaveAttribute("tabindex", "0");
-		expect(row(UNNAMED)).toHaveAttribute("tabindex", "-1");
+		expect(row(UNNAMED)).toHaveFocus();
+		expect(row(UNNAMED)).toHaveAttribute("tabindex", "0");
+		expect(row(ANNA)).toHaveAttribute("tabindex", "-1");
 		expect(
-			within(row(ANNA))
+			within(row(UNNAMED))
 				.getAllByRole("button")
 				.every((button) => button.getAttribute("tabindex") === "-1"),
 		).toBe(true);
 		await user.keyboard("{ArrowDown}");
-		expect(row(UNNAMED)).toHaveFocus();
+		expect(row(NICOLAI)).toHaveFocus();
 		await user.keyboard("{ArrowUp}");
-		expect(row(ANNA)).toHaveFocus();
+		expect(row(UNNAMED)).toHaveFocus();
 	});
 
-	it("confirms with Y and plays with P on a row", async () => {
+	it("confirms a voice match by picking its person, Current, without a No", async () => {
 		const { user, harness } = await open();
-		await user.keyboard("p");
-		expect(callsTo(harness.transport, "speakers.play")).toEqual([
-			{ method: "speakers.play", params: { speakerID: ANNA } },
-		]);
-		await user.keyboard("y");
+		await user.click(row(ANNA));
+		const field = screen.getByTestId(`speaker-field-${ANNA}`);
+		expect(field).toHaveAttribute("placeholder", "Anna");
+		const anna = await screen.findByRole("option", { name: /^Anna/ });
+		expect(anna).toHaveTextContent("Current");
+		await user.click(anna);
 		expect(callsTo(harness.transport, "speakers.select")).toEqual([
 			{
 				method: "speakers.select",
 				params: {
 					speakerID: ANNA,
-					option: {
+					option: expect.objectContaining({
 						kind: "person",
 						label: "Anna",
 						personID: "00000000-0000-0000-0000-00000000000C",
-					},
+					}),
 					combine: false,
 				},
 			},
 		]);
+		expect(callsTo(harness.transport, "speakers.reject")).toHaveLength(0);
 	});
 
 	it("names with the evidence on screen, then moves on once the host took it", async () => {
@@ -335,8 +343,13 @@ describe("the speakers panel", () => {
 			harness,
 		);
 		await user.click(screen.getByTestId("speakers-trigger"));
-		expect(row(UNNAMED)).toHaveTextContent("Also Nicolai?Speaker 4");
-		await user.click(screen.getByRole("button", { name: "Same person" }));
+		// Matched to Nicolai by voice: nested under him like his own voice.
+		expect(screen.getByTestId(`speakers-nested-${NICOLAI}`)).toContainElement(
+			row(UNNAMED),
+		);
+		expect(row(UNNAMED)).not.toHaveTextContent(/Also|\?/);
+		await user.click(row(UNNAMED));
+		await user.click(await screen.findByRole("option", { name: /^Nicolai/ }));
 		await vi.waitFor(() =>
 			expect(
 				callsTo(harness.transport, "speakers.select").map(
@@ -345,6 +358,7 @@ describe("the speakers panel", () => {
 			).toEqual([false, true]),
 		);
 		expect(screen.queryByTestId("confirm-dialog")).toBeNull();
+		expect(callsTo(harness.transport, "speakers.reject")).toHaveLength(0);
 		const toast = await screen.findByTestId("toast");
 		expect(toast).toHaveTextContent("Speaker 4 combined with Nicolai.");
 		await user.click(within(toast).getByRole("button", { name: "Undo" }));
@@ -375,7 +389,8 @@ describe("the speakers panel", () => {
 			harness,
 		);
 		await user.click(screen.getByTestId("speakers-trigger"));
-		await user.click(screen.getByRole("button", { name: "Same person" }));
+		await user.click(row(UNNAMED));
+		await user.click(await screen.findByRole("option", { name: /^Nicolai/ }));
 		await user.click(await screen.findByRole("button", { name: "Undo" }));
 		await vi.waitFor(() =>
 			expect(
@@ -459,8 +474,8 @@ describe("the speakers panel", () => {
 				);
 			},
 		});
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+		await vi.waitFor(() => expect(row(UNNAMED)).toHaveFocus());
+		await user.keyboard("{ArrowDown}{ArrowDown}");
 		expect(row(COMBINED)).toHaveFocus();
 		await user.keyboard("s");
 		const failure = await screen.findByTestId(
@@ -478,8 +493,8 @@ describe("the speakers panel", () => {
 		const { user, harness } = await open("", {
 			"speakers.separate": new Error("database is locked"),
 		});
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+		await vi.waitFor(() => expect(row(UNNAMED)).toHaveFocus());
+		await user.keyboard("{ArrowDown}{ArrowDown}");
 		await user.keyboard("s");
 		const failure = await screen.findByTestId(
 			`speakers-popover-failure-${COMBINED}`,
@@ -491,46 +506,39 @@ describe("the speakers panel", () => {
 		);
 	});
 
-	it("opens the field without the person on Someone else", async () => {
-		const { user } = await open("speakers-split");
-		await user.click(screen.getByRole("button", { name: "Someone else" }));
-		await screen.findAllByRole("option");
-		expect(screen.queryByRole("option", { name: /Nicolai/ })).toBeNull();
-	});
-
-	it("keeps a row confirmed during the visit in place, open to correct, never confirmed twice", async () => {
+	it("keeps a row named during the visit in place, open to correct", async () => {
 		const { user, harness, speakers, republish } = await open();
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("y");
+		await vi.waitFor(() => expect(row(UNNAMED)).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await user.click(await screen.findByRole("option", { name: /^Anna/ }));
 		await vi.waitFor(() =>
 			expect(
-				screen.queryByTestId(`speakers-popover-saving-${ANNA}`),
+				screen.queryByTestId(`speakers-popover-saving-${UNNAMED}`),
 			).toBeNull(),
 		);
+		expect(callsTo(harness.transport, "speakers.select")).toHaveLength(1);
 		republish(
 			speakers.map((speaker) =>
-				speaker.id === ANNA ? named(speaker, "Anna") : speaker,
+				speaker.id === UNNAMED ? named(speaker, "Anna") : speaker,
 			),
 		);
-		const check = screen.getByTestId("speakers-section-check");
-		expect(check).toContainElement(row(ANNA));
-		expect(within(row(ANNA)).getByLabelText("Named")).toBeVisible();
-		expect(screen.queryByTestId(`speakers-popover-yes-${ANNA}`)).toBeNull();
-		row(ANNA).focus();
-		await user.keyboard("y");
-		expect(callsTo(harness.transport, "speakers.select")).toHaveLength(1);
+		const need = screen.getByTestId("speakers-section-need");
+		expect(need).toContainElement(row(UNNAMED));
+		expect(within(row(UNNAMED)).getByLabelText("Named")).toBeVisible();
+		row(UNNAMED).focus();
 		await user.keyboard("{Enter}");
-		expect(screen.getByTestId(`speaker-field-${ANNA}`)).toHaveFocus();
+		expect(screen.getByTestId(`speaker-field-${UNNAMED}`)).toHaveFocus();
 	});
 
 	it("takes no pick on a row while it saves", async () => {
 		const { user, harness } = await open("", NEVER);
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("y");
-		await screen.findByTestId(`speakers-popover-saving-${ANNA}`);
-		await user.keyboard("y");
+		await vi.waitFor(() => expect(row(UNNAMED)).toHaveFocus());
 		await user.keyboard("{Enter}");
-		await user.click(row(ANNA));
+		await user.click(await screen.findByRole("option", { name: /^Anna/ }));
+		await screen.findByTestId(`speakers-popover-saving-${UNNAMED}`);
+		row(UNNAMED).focus();
+		await user.keyboard("{Enter}");
+		await user.click(row(UNNAMED));
 		expect(callsTo(harness.transport, "speakers.select")).toHaveLength(1);
 		expect(screen.queryByRole("combobox")).toBeNull();
 	});
@@ -551,14 +559,14 @@ describe("the speakers panel", () => {
 
 	it("walks every row with Tab and Shift+Tab, and leaves the panel past the last", async () => {
 		const { user } = await open();
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		const order = [ANNA, UNNAMED, NICOLAI, COMBINED, SPEAKER_1];
+		await vi.waitFor(() => expect(row(UNNAMED)).toHaveFocus());
+		const order = [UNNAMED, NICOLAI, COMBINED, SPEAKER_1, ANNA];
 		for (const id of order.slice(1)) {
 			await user.tab();
 			expect(row(id)).toHaveFocus();
 		}
 		await user.tab({ shift: true });
-		expect(row(COMBINED)).toHaveFocus();
+		expect(row(SPEAKER_1)).toHaveFocus();
 		await user.tab();
 		await user.tab();
 		expect(
@@ -566,40 +574,14 @@ describe("the speakers panel", () => {
 		).not.toBe(true);
 	});
 
-	it("reopens a confirmed row with its name as the placeholder and the header Checked", async () => {
-		const { user, speakers, republish } = await open();
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("y");
-		await vi.waitFor(() =>
-			expect(
-				screen.queryByTestId(`speakers-popover-saving-${ANNA}`),
-			).toBeNull(),
-		);
-		republish(
-			speakers.map((speaker) =>
-				speaker.id === ANNA ? named(speaker, "Anna") : speaker,
-			),
-		);
-		expect(
-			within(screen.getByTestId("speakers-section-check")).getByRole("heading"),
-		).toHaveTextContent("Checked");
-		row(ANNA).focus();
-		await user.keyboard("{Enter}");
-		expect(screen.getByTestId(`speaker-field-${ANNA}`)).toHaveAttribute(
-			"placeholder",
-			"Anna",
-		);
-	});
-
 	it("shows a row's keys, hidden until keyboard focus is on the row", async () => {
-		await open();
-		const yes = screen.getByTestId(`speakers-popover-yes-${ANNA}`);
-		const key = within(yes).getByText("Y");
+		await open("speakers-dismissed");
+		const restore = screen.getByTestId(`speakers-popover-restore-${UNNAMED}`);
+		const key = within(restore).getByText("R");
 		expect(key.tagName).toBe("KBD");
 		expect(key).toHaveAttribute("aria-hidden", "true");
 		expect(key).toHaveClass("hidden", "group-focus-visible/row:inline-flex");
-		expect(row(ANNA)).toHaveClass("group/row");
-		expect(within(row(ANNA)).getByText("N").tagName).toBe("KBD");
+		expect(row(UNNAMED)).toHaveClass("group/row");
 		expect(within(row(ANNA)).getByText("P").tagName).toBe("KBD");
 	});
 
@@ -658,60 +640,57 @@ describe("the speakers panel", () => {
 		expect(screen.queryByRole("combobox")).toBeNull();
 	});
 
-	it("says No to a voice match at once: the voice moves to Need names, its field without Anna", async () => {
-		const { user, harness, panel } = await open();
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("n");
-		expect(callsTo(harness.transport, "speakers.reject")).toEqual([
-			{
-				method: "speakers.reject",
-				params: {
-					speakerID: ANNA,
-					personID: "00000000-0000-0000-0000-00000000000C",
-				},
-			},
-		]);
-		expect(
-			within(screen.getByTestId("speakers-section-need")).getByTestId(
-				`speakers-popover-name-${ANNA}`,
-			),
-		).toBeVisible();
-		expect(screen.queryByTestId("speakers-section-check")).toBeNull();
-		expect(row(ANNA)).not.toHaveTextContent("Sounds like");
-		expect(screen.getByTestId(`speaker-field-${ANNA}`)).toHaveFocus();
-		const options = await within(panel).findAllByRole("option");
-		expect(options.map((option) => option.textContent)).not.toContain(
-			"AAnnaSounds like · strong",
+	it("says No to a voice match changed to someone else, then names the voice", async () => {
+		const { user, harness } = await open();
+		await user.click(row(ANNA));
+		await user.click(await screen.findByRole("option", { name: /^Nicolai/ }));
+		await vi.waitFor(() =>
+			expect(
+				harness.transport.calls
+					.map((call) => call.method)
+					.filter((method) =>
+						["speakers.reject", "speakers.select"].includes(method),
+					),
+			).toEqual(["speakers.reject", "speakers.select"]),
 		);
+		expect(callsTo(harness.transport, "speakers.reject")[0]?.params).toEqual({
+			speakerID: ANNA,
+			personID: "00000000-0000-0000-0000-00000000000C",
+		});
 	});
 
-	it("offers the person said No to again once their name is typed", async () => {
-		const { user, panel } = await open();
-		await vi.waitFor(() => expect(row(ANNA)).toHaveFocus());
-		await user.keyboard("n");
-		await within(panel).findAllByRole("option");
-		expect(within(panel).queryByRole("option", { name: /Anna/ })).toBeNull();
-		await user.keyboard("Ann");
-		const anna = await within(panel).findByRole("option", { name: /Anna/ });
-		expect(anna).toBeVisible();
-		// A person to pick again, not a voice match.
-		expect(anna).not.toHaveTextContent("Sounds like");
-	});
-
-	it("brings a suggestion back with Retry when the No fails", async () => {
+	it("reopens the field with Retry and names nobody when the No fails", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const { user, harness } = await open("", {
 			"speakers.reject": new Error("Speaker could not be changed: busy"),
 		});
-		await user.click(screen.getByTestId(`speakers-popover-no-${ANNA}`));
+		await user.click(row(ANNA));
+		await user.click(await screen.findByRole("option", { name: /^Nicolai/ }));
 		const alert = await screen.findByTestId(`speakers-popover-failure-${ANNA}`);
 		expect(alert).toHaveTextContent("Speaker could not be changed: busy");
-		expect(row(ANNA)).toHaveTextContent("Sounds like Anna");
-		expect(screen.getByTestId("speakers-section-check")).toBeVisible();
-		await user.click(
-			screen.getByTestId(`speakers-popover-failure-${ANNA}-retry`),
+		expect(callsTo(harness.transport, "speakers.select")).toHaveLength(0);
+		await user.click(within(alert).getByRole("button", { name: "Retry" }));
+		await vi.waitFor(() =>
+			expect(callsTo(harness.transport, "speakers.reject")).toHaveLength(2),
 		);
-		expect(callsTo(harness.transport, "speakers.reject")).toHaveLength(2);
+	});
+
+	it("says No to a voice match whose name is removed", async () => {
+		const { user, harness } = await open();
+		await user.click(row(ANNA));
+		await user.click(await screen.findByTestId("speaker-action-clear"));
+		await vi.waitFor(() =>
+			expect(callsTo(harness.transport, "speakers.reject")).toEqual([
+				{
+					method: "speakers.reject",
+					params: {
+						speakerID: ANNA,
+						personID: "00000000-0000-0000-0000-00000000000C",
+					},
+				},
+			]),
+		);
+		expect(callsTo(harness.transport, "speakers.clear")).toHaveLength(0);
 	});
 
 	it("marks a voice Not a person from its field, in place, with Restore", async () => {
@@ -776,9 +755,9 @@ describe("the speakers panel", () => {
 			within(panel)
 				.getAllByRole("heading")
 				.map((heading) => heading.textContent),
-		).toEqual(["Is this right?", "Speakers", "Not people"]);
+		).toEqual(["Speakers", "Not people"]);
 		expect(screen.getByTestId("speakers-trigger")).toHaveTextContent(
-			"Check 1 name",
+			"Nicolai, Jérôme, Anna",
 		);
 		expect(row(UNNAMED)).toHaveTextContent("Speaker 4Not a person");
 		row(UNNAMED).focus();
@@ -789,7 +768,9 @@ describe("the speakers panel", () => {
 	});
 
 	it("quotes only what the clip plays; nearby words go unquoted", async () => {
-		await open("speakers-context");
+		const { user } = await open("speakers-context");
+		// A named row shows its words while it is renamed.
+		await user.click(row(ANNA));
 		const anna = screen.getByTestId(`speakers-popover-snippet-${ANNA}`);
 		expect(anna.textContent).toMatch(/^Around the sample: \S/);
 		expect(anna.textContent).not.toMatch(/[“”]/);

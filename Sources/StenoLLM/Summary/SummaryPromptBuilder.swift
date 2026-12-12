@@ -209,9 +209,10 @@ public struct SummaryPromptBuilder: Sendable {
     guard let personID = speaker.personID,
       let person = people.first(where: { $0.id == personID })
     else { return " (unknown; suggest a name only with evidence from the transcript)" }
+    // A voice match reads as the name, as the app shows it: it is right
+    // nearly always, and the user corrects it where it is not.
     switch speaker.assignment {
-    case .confirmed: return " = \(person.displayName)"
-    case .suggested: return " = probably \(person.displayName) (unconfirmed)"
+    case .confirmed, .suggested: return " = \(person.displayName)"
     case .unknown: return ""
     }
   }
