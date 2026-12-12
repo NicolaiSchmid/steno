@@ -1039,7 +1039,6 @@ function PanelRow({
 			{editing ? (
 				<SpeakerNameField
 					className={cn("mt-1 mb-1.5 px-2", avatar && "pl-[50px]")}
-					{...(editing.excluded ? { excludedPersonID: editing.excluded } : {})}
 					initialText={editing.text}
 					listClassName="max-h-40"
 					notice={failureLine}
