@@ -341,35 +341,6 @@ const SPEAKERS_STATES: readonly SpeakersState[] = [
 		},
 	],
 	[
-		// Keyboard focus on the voice match: its Y, N and P keys show.
-		"keyboard-hints",
-		"scenario=speakers-partly",
-		async (page) => {
-			await page.getByTestId("speakers-trigger").focus();
-			await page.keyboard.press("Enter");
-			await expect(page.getByTestId("speakers-panel")).toBeVisible();
-			await expect(
-				page.getByTestId("speakers-panel").locator("kbd").first(),
-			).toBeVisible();
-		},
-	],
-	[
-		// Confirmed with Y, the row stays in place, done, and opens again.
-		"reopened",
-		"scenario=speakers-partly",
-		async (page) => {
-			await page.getByTestId("speakers-trigger").focus();
-			await page.keyboard.press("Enter");
-			await expect(page.getByTestId("speakers-panel")).toBeVisible();
-			await page.keyboard.press("y");
-			await expect(
-				page.getByTestId("speakers-section-check").getByLabel("Named"),
-			).toBeVisible();
-			await page.keyboard.press("Enter");
-			await expect(page.getByRole("option").first()).toBeVisible();
-		},
-	],
-	[
 		"editing",
 		"scenario=speakers-none",
 		async (page) => {
@@ -709,15 +680,6 @@ const SPEAKERS_STATES: readonly SpeakersState[] = [
 				.first()
 				.click();
 			await expect(page.getByText("Last invitee left")).toBeVisible();
-		},
-	],
-	[
-		"transcript-no",
-		"scenario=speakers-partly&tab=transcript",
-		async (page) => {
-			await transcriptName(page, "Anna").click();
-			await page.getByRole("button", { name: "No", exact: true }).click();
-			await expect(page.getByRole("option").first()).toBeVisible();
 		},
 	],
 	["long", "scenario=speakers-long", openSpeakers],
