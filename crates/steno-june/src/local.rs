@@ -8,8 +8,7 @@ use std::sync::Arc;
 use chrono::{DateTime, TimeDelta, Utc};
 use steno_core::protocols::BoundaryResult;
 use steno_core::{
-    Delivery, DeliveryReceipt, DeliveryStatus, MeetingExport, MeetingStateKind, Person, Store,
-    StoreError,
+    Delivery, DeliveryReceipt, MeetingExport, MeetingStateKind, Person, Store, StoreError,
 };
 use uuid::Uuid;
 
@@ -47,8 +46,8 @@ pub trait LocalLibrary: Send + Sync {
     /// The person who is "me", whose profile's consent is `self`.
     async fn self_person_id(&self) -> BoundaryResult<Option<Uuid>>;
 
-    /// Ready meetings whose June delivery is pending, or failed and last
-    /// tried before `now - retry_after`, oldest first.
+    /// Ready meetings June is owed, oldest first: never sent (no June row),
+    /// pending, or failed and last tried before `now - retry_after`.
     async fn june_backlog(
         &self,
         now: DateTime<Utc>,
@@ -159,22 +158,7 @@ impl LocalLibrary for StoreLibrary {
     ) -> BoundaryResult<Vec<Uuid>> {
         Ok(self
             .store
-            .reading(move |store| {
-                let candidates = store.meetings_with_unfinished_deliveries(now, retry_after)?;
-                let mut backlog = Vec::new();
-                for id in candidates {
-                    let june = store
-                        .deliveries(id)?
-                        .into_iter()
-                        .find(|delivery| delivery.destination_id == DESTINATION_ID);
-                    if let Some(delivery) = june
-                        && is_due(&delivery, now, retry_after)
-                    {
-                        backlog.push(id);
-                    }
-                }
-                Ok(backlog)
-            })
+            .reading(move |store| store.meetings_owed_to(DESTINATION_ID, now, retry_after))
             .await?)
     }
 
@@ -221,17 +205,6 @@ impl LocalLibrary for StoreLibrary {
                 store.delete_deliveries(&ids)
             })
             .await?)
-    }
-}
-
-/// Whether a June row is owed another try at `now`.
-fn is_due(delivery: &Delivery, now: DateTime<Utc>, retry_after: TimeDelta) -> bool {
-    match delivery.status {
-        DeliveryStatus::Pending => true,
-        DeliveryStatus::Delivered => false,
-        DeliveryStatus::Failed(_) => delivery
-            .last_attempt_at
-            .is_none_or(|at| at < now - retry_after || at > now),
     }
 }
 

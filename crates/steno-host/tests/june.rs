@@ -1,5 +1,5 @@
 //! June mode through the host: the `settings.june` topic, sign-in and
-//! sign-out, the consent per voice profile, and a delete here reaching
+//! sign-out, starting and stopping the sync, the consent per voice profile, and a delete here reaching
 //! June. The June service is `FakeJune`; the sync itself is tested in
 //! `steno-june`.
 
@@ -65,12 +65,55 @@ fn sign_out_asks_first() {
 }
 
 #[test]
+fn signed_in_asks_to_sync_and_stopping_asks_first() {
+    let harness = Harness::builder().with_june().build();
+    let june = harness.fakes.june.clone().unwrap();
+    june.state.lock().unwrap().signed_in = true;
+    harness.host.june_changed();
+    assert_eq!(
+        harness.sink.last(BridgeTopic::SettingsJune).unwrap()["syncing"],
+        false
+    );
+    harness.host.settings_june_start_sync().unwrap();
+    assert_eq!(
+        harness.sink.last(BridgeTopic::SettingsJune).unwrap()["syncing"],
+        true
+    );
+    assert!(harness.host.settings_june_stop_sync().unwrap().confirmed);
+    let stopped = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
+    assert_eq!(stopped["syncing"], false);
+    assert_eq!(stopped["signedIn"], true);
+
+    let declining = Harness::builder().with_june().confirm(false).build();
+    let june = declining.fakes.june.clone().unwrap();
+    {
+        let mut state = june.state.lock().unwrap();
+        state.signed_in = true;
+        state.syncing = true;
+    }
+    assert!(!declining.host.settings_june_stop_sync().unwrap().confirmed);
+    assert!(june.state.lock().unwrap().syncing);
+}
+
+#[test]
+fn starting_to_sync_signed_out_is_the_section_s_error() {
+    let harness = Harness::builder().with_june().build();
+    harness.host.settings_june_start_sync().unwrap();
+    let refused = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
+    assert_eq!(refused["syncing"], false);
+    assert_eq!(refused["error"], "Steno could not start syncing with June.");
+}
+
+#[test]
 fn consent_is_recorded_and_withdrawn_per_voice() {
     let harness = Harness::builder()
         .with_june()
         .seed(|_, fakes| {
             let june = fakes.june.as_ref().unwrap();
-            june.state.lock().unwrap().signed_in = true;
+            let mut state = june.state.lock().unwrap();
+            state.signed_in = true;
+            state.syncing = true;
+            drop(state);
             *june.voices.lock().unwrap() = vec![JuneVoice {
                 person_id: uuid(0x34),
                 name: "Lena".to_owned(),

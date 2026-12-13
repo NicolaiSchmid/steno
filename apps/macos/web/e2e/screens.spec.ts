@@ -82,6 +82,11 @@ const SETTINGS_STATES: readonly State[] = [
 	],
 	["iphone-waiting", "section=iphone&scenario=phone-waiting", "phone-waiting"],
 	["june-signed-out", "section=export&scenario=june-signed-out", "june-card"],
+	[
+		"june-awaiting-sync",
+		"section=export&scenario=june-awaiting-sync",
+		"june-sync-question",
+	],
 	["june-signed-in", "section=export&scenario=june-signed-in", "june-voices"],
 ];
 

@@ -201,6 +201,8 @@ bridge_host! {
     SettingsJuneSignIn => fn settings_june_sign_in(params: JuneSignInParams) -> ();
     SettingsJuneCancelSignIn => fn settings_june_cancel_sign_in() -> ();
     SettingsJuneSignOut => fn settings_june_sign_out() -> ConfirmReply;
+    SettingsJuneStartSync => fn settings_june_start_sync() -> ();
+    SettingsJuneStopSync => fn settings_june_stop_sync() -> ConfirmReply;
     SettingsJuneSetConsent => fn settings_june_set_consent(params: JuneConsentParams) -> ();
 
     OnboardingRequest => fn onboarding_request(params: PermissionKindParams) -> ();

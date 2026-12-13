@@ -519,13 +519,23 @@ pub struct JuneConsentStatements {
     pub confirmed: String,
 }
 
-/// June mode: signed out (local mode), signing in, or signed in with the
-/// sync's state and the voice profiles.
+/// June mode: signed out (local mode), signing in, signed in and asking
+/// whether to sync, or syncing with the sync's state and the voice
+/// profiles (`.plans/2026-12-13-june-full-sync.md`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the wire format's flags, one key each, as the contract has them"
+)]
 pub struct JuneSettingsSnapshot {
     pub subtitle: String,
     pub signed_in: bool,
+    /// Signed in and the user agreed to sync: every ready meeting goes to
+    /// June. Signed in without it, nothing is sent and the card asks.
+    pub syncing: bool,
+    /// Meetings the sync still has to send in its pass under way.
+    pub meetings_to_sync: u32,
     /// The browser is open on the sign-in page.
     pub signing_in: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

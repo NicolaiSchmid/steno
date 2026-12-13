@@ -44,6 +44,10 @@ pub struct SyncState {
     /// The deployment the bookkeeping below belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment: Option<String>,
+    /// The user agreed to sync with June after signing in: the loop runs
+    /// and every ready meeting goes. Signed in without it, nothing is sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub syncing: bool,
     /// Meetings deleted in Steno whose `deleteMeeting` has not gone
     /// through: never sent again, retried until June confirms.
     #[serde(default)]
@@ -74,6 +78,7 @@ impl SyncState {
             device_id: Uuid::new_v4(),
             account: None,
             deployment: None,
+            syncing: false,
             deleted_here: BTreeSet::new(),
             deleted_in_june: BTreeSet::new(),
             leftover_files: BTreeMap::new(),
