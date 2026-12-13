@@ -79,7 +79,6 @@ fixtures![
     "settings.june",
     "settings.june.signedIn",
     "settings.june.awaitingSync",
-    "params.settings.june.signIn",
     "params.settings.june.setConsent",
 ];
 

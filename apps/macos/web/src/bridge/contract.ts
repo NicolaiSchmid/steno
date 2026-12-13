@@ -815,7 +815,6 @@ export const phoneSettingsSnapshot = z
 export type PhoneSettingsSnapshot = z.infer<typeof phoneSettingsSnapshot>;
 
 export const juneConsentKind = z.enum(["self", "confirmed"]);
-export const juneSignInMethod = z.enum(["email", "google", "microsoft"]);
 
 /**
  * Rust host only: June mode (`.plans/2026-12-11-june-sync.md`). Signed in
@@ -1039,7 +1038,6 @@ export const exportUpdateParams = z
 	})
 	.strict();
 export const deviceIDParams = z.object({ deviceID: uuid }).strict();
-export const juneSignInParams = z.object({ method: juneSignInMethod }).strict();
 /** `consent` absent withdraws it. */
 export const juneConsentParams = z
 	.object({ personID: uuid, consent: juneConsentKind.optional() })
@@ -1134,7 +1132,7 @@ export const methodParams = {
 	"settings.iphone.revoke": deviceIDParams,
 	"settings.iphone.tryAgain": null,
 	"settings.iphone.pairAgain": null,
-	"settings.june.signIn": juneSignInParams,
+	"settings.june.signIn": null,
 	"settings.june.cancelSignIn": null,
 	"settings.june.signOut": null,
 	"settings.june.startSync": null,
@@ -1246,6 +1244,5 @@ export const fixtureSchemas = {
 	"onboarding.handoff": onboardingSnapshot,
 	"settings.june.signedIn": juneSettingsSnapshot,
 	"settings.june.awaitingSync": juneSettingsSnapshot,
-	"params.settings.june.signIn": juneSignInParams,
 	"params.settings.june.setConsent": juneConsentParams,
 } as const satisfies Record<string, z.ZodTypeAny>;

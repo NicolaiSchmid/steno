@@ -71,8 +71,8 @@ use serde_json::{Value, to_value};
 use steno_bridge::{
     AppPhone, AssetIdParams, BridgeError, BridgeEvent, BridgeHost, BridgeTopic, BridgeWindow,
     ChosenPathReply, ConfirmDestructiveParams, ConfirmReply, DeviceIdParams, EventSink,
-    ExportUpdateParams, JuneConsentParams, JuneSignInParams, MeetingIdParams, OpenUrlParams,
-    Outcome, PageLayoutParams, PermissionKind, PermissionKindParams, PermissionState, Platform,
+    ExportUpdateParams, JuneConsentParams, MeetingIdParams, OpenUrlParams, Outcome,
+    PageLayoutParams, PermissionKind, PermissionKindParams, PermissionState, Platform,
     PlayTurnParams, RecordingState, RejectSpeakerParams, SaveNotesParams, SelectSpeakerParams,
     SetAutomaticUpdatesParams, SetBoolParams, SetFilterParams, SetQueryParams, SetRetentionParams,
     SetStringParams, SetTabParams, SetTagFilterParams, SetTagsParams, SetTemplateParams,
@@ -2830,12 +2830,12 @@ impl BridgeHost for Host {
 
     /// Signs in with the lock released: the browser may take minutes. The
     /// page sees `signingIn` from the service while it waits.
-    fn settings_june_sign_in(&self, params: JuneSignInParams) -> Outcome<()> {
+    fn settings_june_sign_in(&self) -> Outcome<()> {
         let Some(june) = self.shared.services.june.clone() else {
             return Err(BridgeError::failed("June is not available in this app."));
         };
         self.june_changed();
-        let outcome = june.sign_in(params.method);
+        let outcome = june.sign_in();
         self.finish_june(outcome, crate::settings::june::SIGN_IN_FAILED);
         Ok(())
     }

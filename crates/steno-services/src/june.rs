@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use steno_adapters::DeliveryCoordinator;
-use steno_bridge::{JuneConsentKind, JuneConsentStatements, JuneSignInMethod};
+use steno_bridge::{JuneConsentKind, JuneConsentStatements};
 use steno_core::protocols::BoundaryResult;
 use steno_core::{AudioRetention, DeliveryStatus, SecretStore, StenoPaths, Store};
 use steno_host::services::{June, JuneState, JuneVoice, Opener};
+use steno_june::JuneSync;
 use steno_june::local::StoreLibrary;
 use steno_june::state::{FileStateStore, SharedState};
 use steno_june::transport::DeviceInfo;
 use steno_june::wire::{CONSENT_STATEMENT, ConsentKind, OWN_VOICE_STATEMENT, STATEMENT_VERSION};
-use steno_june::{JuneSync, SignInMethod};
 use uuid::Uuid;
 
 use crate::block_on;
@@ -99,14 +99,6 @@ pub struct HostJune {
     pub opener: Arc<dyn Opener>,
 }
 
-fn method(method: JuneSignInMethod) -> SignInMethod {
-    match method {
-        JuneSignInMethod::Email => SignInMethod::Email,
-        JuneSignInMethod::Google => SignInMethod::Google,
-        JuneSignInMethod::Microsoft => SignInMethod::Microsoft,
-    }
-}
-
 fn consent_kind(kind: JuneConsentKind) -> ConsentKind {
     match kind {
         JuneConsentKind::Own => ConsentKind::Own,
@@ -134,13 +126,10 @@ impl June for HostJune {
         }
     }
 
-    fn sign_in(&self, chosen: JuneSignInMethod) -> BoundaryResult<()> {
+    fn sign_in(&self) -> BoundaryResult<()> {
         let opener = self.opener.clone();
         let open = move |url: &str| opener.open_url(url);
-        block_on(
-            self.sync.runtime(),
-            self.sync.sign_in(method(chosen), &open),
-        )?;
+        block_on(self.sync.runtime(), self.sync.sign_in(&open))?;
         Ok(())
     }
 

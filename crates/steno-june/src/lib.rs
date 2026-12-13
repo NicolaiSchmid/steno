@@ -31,7 +31,7 @@ pub mod wire;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use auth::{AuthError, SignInMethod};
+pub use auth::AuthError;
 pub use config::JuneEndpoints;
 pub use destination::JuneDestination;
 pub use engine::{Link, SyncStatus};

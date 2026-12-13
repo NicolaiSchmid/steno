@@ -14,10 +14,8 @@ describe("SetupPage", () => {
 		});
 		renderWithBridge(<OnboardingWindow />, harness);
 		expect(screen.getByTestId("june-card")).toBeInTheDocument();
-		await user.click(screen.getByTestId("june-sign-in-email"));
-		expect(callsTo(harness.transport, "settings.june.signIn")).toEqual([
-			{ method: "settings.june.signIn", params: { method: "email" } },
-		]);
+		await user.click(screen.getByTestId("june-sign-in"));
+		expect(callsTo(harness.transport, "settings.june.signIn")).toHaveLength(1);
 	});
 
 	it("shows local mode alone without June", async () => {

@@ -27,7 +27,7 @@ waits for Try again or Pair again, which the Swift app never shows; and
 Swift app with its speech models and vault rows, which the Swift app does
 not have; and June mode (`settings.june.json` signed out,
 `settings.june.signedIn.json` syncing, `settings.june.awaitingSync.json`
-signed in and asking whether to sync, and the params of `settings.june.signIn` and
+signed in and asking whether to sync, and the params of
 `settings.june.setConsent`), which only the Tauri app offers
 (`.plans/2026-12-11-june-sync.md`). They were written in the recorder's format, so they are the
 exception to the rule above: edit them by hand, keeping that format.

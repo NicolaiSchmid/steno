@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use crate::commands::{
     AssetIdParams, ChosenPathReply, ConfirmDestructiveParams, ConfirmReply, DeviceIdParams,
-    ExportUpdateParams, JuneConsentParams, JuneSignInParams, MeetingIdParams, OpenUrlParams,
-    PageLayoutParams, PermissionKindParams, PlayTurnParams, RejectSpeakerParams, SaveNotesParams,
+    ExportUpdateParams, JuneConsentParams, MeetingIdParams, OpenUrlParams, PageLayoutParams,
+    PermissionKindParams, PlayTurnParams, RejectSpeakerParams, SaveNotesParams,
     SelectSpeakerParams, SetAutomaticUpdatesParams, SetBoolParams, SetFilterParams, SetQueryParams,
     SetRetentionParams, SetStringParams, SetTabParams, SetTagFilterParams, SetTagsParams,
     SetTemplateParams, SetTurnSpeakerParams, SetupStepParams, SpeakerIdParams,
@@ -198,7 +198,7 @@ bridge_host! {
     SettingsPhoneRevoke => fn settings_phone_revoke(params: DeviceIdParams) -> ();
     SettingsPhoneTryAgain => fn settings_phone_try_again() -> ();
     SettingsPhonePairAgain => fn settings_phone_pair_again() -> ConfirmReply;
-    SettingsJuneSignIn => fn settings_june_sign_in(params: JuneSignInParams) -> ();
+    SettingsJuneSignIn => fn settings_june_sign_in() -> ();
     SettingsJuneCancelSignIn => fn settings_june_cancel_sign_in() -> ();
     SettingsJuneSignOut => fn settings_june_sign_out() -> ConfirmReply;
     SettingsJuneStartSync => fn settings_june_start_sync() -> ();

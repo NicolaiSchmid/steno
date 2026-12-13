@@ -127,8 +127,9 @@ string_enum! {
         /// Pair again while phone handover waits: removes the paired phones
         /// and makes a new pairing. Replies `ConfirmReply`.
         SettingsPhonePairAgain = "settings.iphone.pairAgain",
-        /// "Sign in with June": opens the sign-in page in the browser and
-        /// waits for it. `JuneSignInParams`.
+        /// "Sign in with June": opens June's sign-in page (every way in:
+        /// Google, Microsoft, email, single sign-on) in the browser and
+        /// waits for it.
         SettingsJuneSignIn = "settings.june.signIn",
         SettingsJuneCancelSignIn = "settings.june.cancelSignIn",
         /// Stops the sync and returns to local mode; every meeting stays on

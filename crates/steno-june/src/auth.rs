@@ -17,38 +17,10 @@ use url::Url;
 
 use crate::config::JuneEndpoints;
 
-/// How the user signs in: the buttons Steno shows, each a `WorkOS`
-/// `provider` (`AuthKit`'s hosted page, or Google or Microsoft directly),
-/// as the June iPhone app has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignInMethod {
-    /// `AuthKit`'s hosted page: email and password, sign-up, enterprise SSO.
-    Email,
-    Google,
-    Microsoft,
-}
-
-impl SignInMethod {
-    #[must_use]
-    pub fn provider(self) -> &'static str {
-        match self {
-            SignInMethod::Email => "authkit",
-            SignInMethod::Google => "GoogleOAuth",
-            SignInMethod::Microsoft => "MicrosoftOAuth",
-        }
-    }
-
-    /// The bridge's and the CLI's name for it.
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "email" => Some(SignInMethod::Email),
-            "google" => Some(SignInMethod::Google),
-            "microsoft" => Some(SignInMethod::Microsoft),
-            _ => None,
-        }
-    }
-}
+/// The `WorkOS` `provider`: `AuthKit`'s hosted page, which offers every
+/// way into June (Google, Microsoft, email and password, sign-up,
+/// enterprise single sign-on), so Steno shows one button.
+pub const PROVIDER: &str = "authkit";
 
 /// The scopes the June apps ask for; `offline_access` brings the refresh
 /// token.
@@ -93,7 +65,6 @@ fn random_token(bytes: usize) -> String {
 /// The page the browser opens.
 pub fn authorize_url(
     endpoints: &JuneEndpoints,
-    method: SignInMethod,
     redirect_uri: &str,
     pkce: &Pkce,
 ) -> Result<Url, AuthError> {
@@ -106,7 +77,7 @@ pub fn authorize_url(
         .append_pair("client_id", &endpoints.client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("provider", method.provider())
+        .append_pair("provider", PROVIDER)
         .append_pair("scope", SCOPES)
         .append_pair("code_challenge", &pkce.challenge())
         .append_pair("code_challenge_method", "S256")
@@ -391,18 +362,12 @@ mod tests {
             verifier: "v".to_owned(),
             state: "st".to_owned(),
         };
-        let url = authorize_url(
-            &endpoints,
-            SignInMethod::Google,
-            "http://127.0.0.1:47821/callback",
-            &pkce,
-        )
-        .unwrap();
+        let url = authorize_url(&endpoints, "http://127.0.0.1:47821/callback", &pkce).unwrap();
         assert_eq!(url.path(), "/user_management/authorize");
         let pairs: std::collections::BTreeMap<String, String> =
             url.query_pairs().into_owned().collect();
         assert_eq!(pairs["client_id"], endpoints.client_id);
-        assert_eq!(pairs["provider"], "GoogleOAuth");
+        assert_eq!(pairs["provider"], "authkit");
         assert_eq!(pairs["redirect_uri"], "http://127.0.0.1:47821/callback");
         assert_eq!(pairs["scope"], "openid profile email offline_access");
         assert_eq!(pairs["code_challenge_method"], "S256");

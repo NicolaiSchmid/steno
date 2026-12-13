@@ -27,10 +27,8 @@ describe("June mode in Settings > Export", () => {
 		const card = screen.getByTestId("june-card");
 		expect(card).toHaveTextContent("audio never leaves it");
 		expect(card).toHaveTextContent(JUNE_RECEIVES);
-		await user.click(screen.getByTestId("june-sign-in-microsoft"));
-		expect(callsTo(harness.transport, "settings.june.signIn")).toEqual([
-			{ method: "settings.june.signIn", params: { method: "microsoft" } },
-		]);
+		await user.click(screen.getByTestId("june-sign-in"));
+		expect(callsTo(harness.transport, "settings.june.signIn")).toHaveLength(1);
 		expect(screen.queryByTestId("june-voices")).not.toBeInTheDocument();
 	});
 

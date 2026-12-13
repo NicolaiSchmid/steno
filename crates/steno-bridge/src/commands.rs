@@ -264,21 +264,6 @@ pub struct DeviceIdParams {
 }
 
 string_enum! {
-    /// How "Sign in with June" signs in: June's own page (email, password,
-    /// single sign-on), or Google or Microsoft directly.
-    pub enum JuneSignInMethod {
-        Email = "email",
-        Google = "google",
-        Microsoft = "microsoft",
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JuneSignInParams {
-    pub method: JuneSignInMethod,
-}
-
-string_enum! {
     /// Who confirmed a voice profile's consent: the voice is the user's own,
     /// or the user confirmed the person agreed.
     pub enum JuneConsentKind {

@@ -6,10 +6,7 @@
 mod common;
 
 use common::*;
-use steno_bridge::{
-    BridgeHost, BridgeTopic, JuneConsentKind, JuneConsentParams, JuneSignInMethod,
-    JuneSignInParams, MeetingIdParams,
-};
+use steno_bridge::{BridgeHost, BridgeTopic, JuneConsentKind, JuneConsentParams, MeetingIdParams};
 use steno_host::services::JuneVoice;
 
 #[test]
@@ -17,32 +14,19 @@ fn sign_in_publishes_the_account_and_a_refusal_is_the_section_s_error() {
     let harness = Harness::builder().with_june().build();
     let june = harness.fakes.june.clone().unwrap();
     *june.refuse.lock().unwrap() = Some("the sign-in was cancelled".to_owned());
-    harness
-        .host
-        .settings_june_sign_in(JuneSignInParams {
-            method: JuneSignInMethod::Google,
-        })
-        .unwrap();
+    harness.host.settings_june_sign_in().unwrap();
     let refused = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
     assert_eq!(refused["signedIn"], false);
     assert_eq!(refused["error"], "Steno could not sign in to June.");
     assert_eq!(refused["errorDetails"], "the sign-in was cancelled");
 
     *june.refuse.lock().unwrap() = None;
-    harness
-        .host
-        .settings_june_sign_in(JuneSignInParams {
-            method: JuneSignInMethod::Email,
-        })
-        .unwrap();
+    harness.host.settings_june_sign_in().unwrap();
     let signed_in = harness.sink.last(BridgeTopic::SettingsJune).unwrap();
     assert_eq!(signed_in["signedIn"], true);
     assert_eq!(signed_in["subtitle"], "Signed in as ada@example.com");
     assert!(signed_in.get("error").is_none());
-    assert_eq!(
-        *june.sign_ins.lock().unwrap(),
-        [JuneSignInMethod::Google, JuneSignInMethod::Email]
-    );
+    assert_eq!(*june.sign_ins.lock().unwrap(), 2);
 }
 
 #[test]
