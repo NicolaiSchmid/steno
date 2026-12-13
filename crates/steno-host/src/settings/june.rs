@@ -19,6 +19,10 @@ pub struct JuneSettingsViewModel {
 pub const SIGN_IN_FAILED: &str = "Steno could not sign in to June.";
 /// The section's line when the sign-out did not finish.
 pub const SIGN_OUT_FAILED: &str = "Steno could not sign out of June.";
+/// The section's line when syncing did not start.
+pub const START_SYNC_FAILED: &str = "Steno could not start syncing with June.";
+/// The section's line when syncing did not stop.
+pub const STOP_SYNC_FAILED: &str = "Steno could not stop syncing with June.";
 
 impl JuneSettingsViewModel {
     /// The account and sync state as the service has them now; true when
@@ -84,6 +88,12 @@ pub fn snapshot(
     Some(JuneSettingsSnapshot {
         subtitle: model.subtitle(),
         signed_in: state.signed_in,
+        syncing: state.signed_in && state.syncing,
+        meetings_to_sync: if state.signed_in && state.syncing {
+            state.meetings_to_sync
+        } else {
+            0
+        },
         signing_in: state.signing_in,
         account: (state.signed_in && (state.email.is_some() || state.name.is_some())).then(|| {
             JuneAccount {
@@ -94,7 +104,8 @@ pub fn snapshot(
         needs_sign_in: state.signed_in && state.needs_sign_in,
         last_synced_at: state.last_synced_at.filter(|_| state.signed_in),
         sync_error: state.sync_error.clone().filter(|_| state.signed_in),
-        profiles: if state.signed_in {
+        // Consents are sent by the sync: asked for only while syncing.
+        profiles: if state.signed_in && state.syncing {
             model
                 .voices
                 .iter()

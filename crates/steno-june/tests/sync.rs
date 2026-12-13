@@ -231,6 +231,84 @@ async fn only_ready_meetings_go() {
     assert_eq!(harness.june.calls(), [] as [steno_june::testing::Call; 0]);
 }
 
+/// Syncing means the whole library: a pass sends every ready meeting
+/// that never went (no June row), oldest first, counting down; a meeting
+/// not ready stays, and the next pass sends nothing again.
+#[tokio::test]
+async fn a_pass_sends_every_ready_meeting_that_never_went_oldest_first() {
+    let harness = harness();
+    let mut newer = harness.meeting(1);
+    newer.started_at = now() - TimeDelta::days(1);
+    harness.store.save_meeting(&newer).unwrap();
+    let mut older = harness.meeting(2);
+    older.started_at = now() - TimeDelta::days(30);
+    harness.store.save_meeting(&older).unwrap();
+    let mut failed = harness.meeting(3);
+    failed.state = MeetingState::Failed {
+        reason: "disk full".to_owned(),
+    };
+    harness.store.save_meeting(&failed).unwrap();
+
+    harness
+        .link
+        .redeliver(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    let sent: Vec<String> = harness
+        .june
+        .calls_to(paths::PUT_MEETING)
+        .iter()
+        .map(|call| {
+            call.args["meeting"]["meeting"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(sent, [id_string(older.id), id_string(newer.id)]);
+    for id in [older.id, newer.id] {
+        let row = harness.library.june_delivery(id).await.unwrap().unwrap();
+        assert_eq!(row.status, DeliveryStatus::Delivered);
+    }
+    assert!(
+        harness
+            .library
+            .june_delivery(failed.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(harness.link.status().meetings_to_sync, 0);
+
+    harness
+        .link
+        .redeliver(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap();
+    assert_eq!(harness.june.calls_to(paths::PUT_MEETING).len(), 2);
+}
+
+/// June unreachable halfway: the count keeps what is left for the next
+/// pass.
+#[tokio::test]
+async fn an_outage_during_the_first_sync_keeps_the_rest_counted() {
+    let harness = harness();
+    for n in 1..=3 {
+        harness.meeting(n);
+    }
+    harness.june.fail_next(std::iter::repeat_n(
+        CallError::Unreachable("offline".to_owned()),
+        3,
+    ));
+    let error = harness
+        .link
+        .redeliver(&harness.destination, FAILED_ROW_RETRY)
+        .await
+        .unwrap_err();
+    assert!(error.is_transient());
+    assert_eq!(harness.link.status().meetings_to_sync, 3);
+}
+
 #[tokio::test]
 async fn transient_failures_are_retried_and_a_refusal_is_not() {
     let harness = harness();

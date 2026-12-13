@@ -135,6 +135,12 @@ string_enum! {
         /// Stops the sync and returns to local mode; every meeting stays on
         /// this computer. Replies `ConfirmReply`.
         SettingsJuneSignOut = "settings.june.signOut",
+        /// "Sync with June now" after signing in: every ready meeting goes
+        /// to June from now on.
+        SettingsJuneStartSync = "settings.june.startSync",
+        /// Stops syncing and stays signed in; the meetings in June stay
+        /// there. Replies `ConfirmReply`.
+        SettingsJuneStopSync = "settings.june.stopSync",
         /// Records or withdraws the consent for one voice profile.
         /// `JuneConsentParams`.
         SettingsJuneSetConsent = "settings.june.setConsent",

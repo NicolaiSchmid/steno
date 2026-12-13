@@ -691,8 +691,9 @@ fn settings_june() {
     );
 }
 
-/// The host produces `settings.june.signedIn`: the account, the last sync
-/// and its error, "me" with consent and a voice without.
+/// The host produces `settings.june.signedIn`: syncing, the account, the
+/// last sync and its error, twelve meetings left, "me" with consent and a
+/// voice without.
 #[test]
 fn settings_june_signed_in() {
     let harness = Harness::builder()
@@ -701,6 +702,8 @@ fn settings_june_signed_in() {
             let june = fakes.june.as_ref().unwrap();
             *june.state.lock().unwrap() = steno_host::services::JuneState {
                 signed_in: true,
+                syncing: true,
+                meetings_to_sync: 12,
                 signing_in: false,
                 email: Some("nicolai@example.com".to_owned()),
                 name: Some("Nicolai Schmid".to_owned()),
@@ -729,6 +732,36 @@ fn settings_june_signed_in() {
         .build();
     assert_parity(
         "settings.june.signedIn",
+        &harness.snapshot(BridgeTopic::SettingsJune),
+        &[],
+    );
+}
+
+/// The host produces `settings.june.awaitingSync`: signed in, not syncing
+/// yet; no voice rows, as consents go only while syncing.
+#[test]
+fn settings_june_awaiting_sync() {
+    let harness = Harness::builder()
+        .with_june()
+        .seed(|_, fakes| {
+            let june = fakes.june.as_ref().unwrap();
+            *june.state.lock().unwrap() = steno_host::services::JuneState {
+                signed_in: true,
+                email: Some("nicolai@example.com".to_owned()),
+                name: Some("Nicolai Schmid".to_owned()),
+                ..Default::default()
+            };
+            *june.voices.lock().unwrap() = vec![steno_host::services::JuneVoice {
+                person_id: uuid(0x33),
+                name: "Nicolai Schmid".to_owned(),
+                is_me: true,
+                consent: None,
+                in_june: false,
+            }];
+        })
+        .build();
+    assert_parity(
+        "settings.june.awaitingSync",
         &harness.snapshot(BridgeTopic::SettingsJune),
         &[],
     );

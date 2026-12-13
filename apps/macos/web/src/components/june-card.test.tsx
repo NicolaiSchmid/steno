@@ -5,7 +5,12 @@ import type { JuneSettingsSnapshot } from "@/bridge/contract";
 import { loadFixtureSnapshots } from "@/bridge/mock-transport";
 import { callsTo, createBridgeHarness, renderWithBridge } from "@/test/bridge";
 import { ExportSection } from "@/windows/settings/export-section";
-import { JUNE_RECEIVES, lastSyncedLine } from "./june-card";
+import {
+	JUNE_RECEIVES,
+	lastSyncedLine,
+	SYNC_QUESTION,
+	sendingLine,
+} from "./june-card";
 
 describe("June mode in Settings > Export", () => {
 	it("is absent where the host offers no June (the Swift app)", async () => {
@@ -68,6 +73,38 @@ describe("June mode in Settings > Export", () => {
 		]);
 	});
 
+	it("asks once signed in whether to sync, and sends nothing before", async () => {
+		const user = userEvent.setup();
+		const harness = await createBridgeHarness("scenario=june-awaiting-sync");
+		renderWithBridge(<ExportSection />, harness);
+		expect(screen.getByTestId("june-account")).toHaveTextContent(
+			"nicolai@example.com",
+		);
+		expect(screen.getByTestId("june-sync-question")).toHaveTextContent(
+			SYNC_QUESTION,
+		);
+		expect(screen.queryByTestId("june-stop-sync")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("june-voices")).not.toBeInTheDocument();
+		await user.click(screen.getByTestId("june-start-sync"));
+		expect(callsTo(harness.transport, "settings.june.startSync")).toHaveLength(
+			1,
+		);
+	});
+
+	it("counts down the meetings still going and offers to stop syncing", async () => {
+		const user = userEvent.setup();
+		const harness = await createBridgeHarness("scenario=june-signed-in");
+		renderWithBridge(<ExportSection />, harness);
+		expect(screen.queryByTestId("june-sync-question")).not.toBeInTheDocument();
+		expect(screen.getByTestId("june-sync-progress")).toHaveTextContent(
+			"Sending 12 meetings to June…",
+		);
+		await user.click(screen.getByTestId("june-stop-sync"));
+		expect(callsTo(harness.transport, "settings.june.stopSync")).toHaveLength(
+			1,
+		);
+	});
+
 	it("shows a sign-in that did not finish, with its details", async () => {
 		const snapshots = await loadFixtureSnapshots();
 		const harness = await createBridgeHarness("", {
@@ -82,6 +119,12 @@ describe("June mode in Settings > Export", () => {
 			"Steno could not sign in to June.",
 		);
 		expect(screen.getByTestId("june-error-details")).toBeInTheDocument();
+	});
+
+	it("counts the meetings left only while there are some", () => {
+		expect(sendingLine(0)).toBeNull();
+		expect(sendingLine(1)).toBe("Sending 1 meeting to June…");
+		expect(sendingLine(340)).toBe("Sending 340 meetings to June…");
 	});
 
 	it("names the last sync only when there was one", () => {

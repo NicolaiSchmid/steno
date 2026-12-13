@@ -1,4 +1,5 @@
 {
+  "meetingsToSync" : 0,
   "needsSignIn" : false,
   "profiles" : [
 
@@ -10,5 +11,6 @@
     "own" : "This is my own voice. June may keep it to recognise me in my meetings.",
     "version" : "2026-12-11"
   },
-  "subtitle" : "Local only"
+  "subtitle" : "Local only",
+  "syncing" : false
 }

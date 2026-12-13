@@ -111,6 +111,8 @@ impl June for HostJune {
         let status = self.sync.status();
         JuneState {
             signed_in: status.signed_in,
+            syncing: status.syncing,
+            meetings_to_sync: u32::try_from(status.sync.meetings_to_sync).unwrap_or(u32::MAX),
             signing_in: status.signing_in,
             email: status
                 .account
@@ -137,6 +139,14 @@ impl June for HostJune {
 
     fn sign_out(&self) -> BoundaryResult<()> {
         block_on(self.sync.runtime(), self.sync.sign_out())
+    }
+
+    fn start_sync(&self) -> BoundaryResult<()> {
+        block_on(self.sync.runtime(), self.sync.start_syncing())
+    }
+
+    fn stop_sync(&self) -> BoundaryResult<()> {
+        block_on(self.sync.runtime(), self.sync.stop_syncing())
     }
 
     fn voices(&self) -> Vec<JuneVoice> {

@@ -4,6 +4,7 @@
     "name" : "Nicolai Schmid"
   },
   "lastSyncedAt" : "2026-09-29T12:50:00.000Z",
+  "meetingsToSync" : 12,
   "needsSignIn" : false,
   "profiles" : [
     {
@@ -28,5 +29,6 @@
     "version" : "2026-12-11"
   },
   "subtitle" : "Signed in as nicolai@example.com",
-  "syncError" : "June could not be reached: connection refused"
+  "syncError" : "June could not be reached: connection refused",
+  "syncing" : true
 }

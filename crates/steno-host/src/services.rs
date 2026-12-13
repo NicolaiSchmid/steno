@@ -597,6 +597,10 @@ pub trait WithheldApiKey: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JuneState {
     pub signed_in: bool,
+    /// Signed in and the user agreed to sync.
+    pub syncing: bool,
+    /// Meetings the sync's pass under way still has to send.
+    pub meetings_to_sync: u32,
     pub signing_in: bool,
     pub email: Option<String>,
     pub name: Option<String>,
@@ -631,6 +635,10 @@ pub trait June: Send + Sync {
     fn cancel_sign_in(&self);
     /// Stops the sync and returns to local mode; meetings stay here.
     fn sign_out(&self) -> BoundaryResult<()>;
+    /// Syncs every ready meeting with June from now on.
+    fn start_sync(&self) -> BoundaryResult<()>;
+    /// Stops syncing and stays signed in.
+    fn stop_sync(&self) -> BoundaryResult<()>;
     /// The persons with a voice, "me" first.
     fn voices(&self) -> Vec<JuneVoice>;
     fn set_consent(&self, person_id: Uuid, consent: Option<steno_bridge::JuneConsentKind>);

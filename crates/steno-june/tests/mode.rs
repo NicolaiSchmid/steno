@@ -1,6 +1,7 @@
 //! June mode as the app runs it (`JuneSync`): a sign-in saves the mode and
-//! starts the loop, sign-out stops it before anything is forgotten, and
-//! local mode makes no call.
+//! sends nothing until the user agrees to sync; syncing starts the loop and
+//! sends every ready meeting, stopping it keeps the sign-in, sign-out stops
+//! the loop before anything is forgotten, and local mode makes no call.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +14,8 @@ use steno_june::local::StoreLibrary;
 use steno_june::session::refresh_token_key;
 use steno_june::state::{MemoryStateStore, SharedState};
 use steno_june::testing::FakeJune;
-use steno_june::transport::{CallError, JuneApi, paths};
+use steno_june::transport::{CallError, JuneApi};
+use steno_june::wire::id_string;
 use steno_june::{JuneEndpoints, JuneSync};
 use uuid::Uuid;
 
@@ -63,7 +65,7 @@ async fn wait_for(mut done: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sign_in_runs_the_loop_and_sign_out_stops_it_first() {
+async fn sign_in_waits_for_the_agreement_then_syncs_everything() {
     let store = Arc::new(Store::in_memory().unwrap());
     let secrets = Arc::new(InMemorySecretStore::new());
     let june = FakeJune::new();
@@ -82,6 +84,10 @@ async fn sign_in_runs_the_loop_and_sign_out_stops_it_first() {
     assert_eq!(june.calls(), [] as [steno_june::testing::Call; 0]);
     assert!(!sync.status().signed_in);
 
+    // A meeting from before the sign-in.
+    let meeting = steno_core::testing::sample_data::meeting();
+    store.save_meeting(&meeting).unwrap();
+
     let account = sync
         .finish_sign_in(&JuneEndpoints::production(), Arc::new(Endpoint), &tokens())
         .await
@@ -96,9 +102,29 @@ async fn sign_in_runs_the_loop_and_sign_out_stops_it_first() {
             .as_deref(),
         Some("refresh")
     );
-    wait_for(|| !june.calls_to(paths::CHANGES).is_empty()).await;
-    assert!(sync.status().signed_in);
+    // Signed in, not syncing: nothing reaches June, not even on a start.
+    sync.start();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(june.calls(), [] as [steno_june::testing::Call; 0]);
+    let status = sync.status();
+    assert!(status.signed_in && !status.syncing);
 
+    // Syncing: the past meeting goes.
+    sync.start_syncing().await.unwrap();
+    assert!(sync.status().syncing);
+    wait_for(|| june.meeting(&id_string(meeting.id)).is_some()).await;
+
+    // Stopping keeps the sign-in and calls nothing more.
+    sync.stop_syncing().await.unwrap();
+    let calls = june.calls().len();
+    let status = sync.status();
+    assert!(status.signed_in && !status.syncing);
+    sync.start();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(june.calls().len(), calls);
+
+    sync.start_syncing().await.unwrap();
+    wait_for(|| june.calls().len() > calls).await;
     sync.sign_out().await.unwrap();
     let calls = june.calls().len();
     assert!(store.settings().unwrap().june.is_none());
@@ -108,4 +134,26 @@ async fn sign_in_runs_the_loop_and_sign_out_stops_it_first() {
     june.delete_meeting_in_june("516eade8-40e5-4434-8aaf-9214a21a604e");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(june.calls().len(), calls);
+
+    // A new sign-in asks again.
+    sync.finish_sign_in(&JuneEndpoints::production(), Arc::new(Endpoint), &tokens())
+        .await
+        .unwrap();
+    assert!(!sync.status().syncing);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn syncing_needs_a_sign_in() {
+    let store = Arc::new(Store::in_memory().unwrap());
+    let sync = JuneSync::with_parts(
+        store.clone(),
+        Arc::new(InMemorySecretStore::new()),
+        Arc::new(SharedState::new(Box::new(MemoryStateStore::default()))),
+        Arc::new(StoreLibrary::new(store)),
+        tokio::runtime::Handle::current(),
+        Arc::new(Endpoint),
+        Arc::new(FakeConnect(FakeJune::new())),
+    );
+    assert!(sync.start_syncing().await.is_err());
+    assert!(!sync.status().syncing);
 }

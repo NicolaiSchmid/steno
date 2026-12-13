@@ -65,8 +65,9 @@ impl Connection {
 pub struct Sync {
     #[command(flatten)]
     pub connection: Connection,
-    /// A meeting to deliver; repeat for more. Without one, only the
-    /// meetings whose June delivery is owed go.
+    /// A meeting to deliver first; repeat for more. The pass then sends
+    /// every ready meeting June is owed: never sent, or its delivery
+    /// pending or failed.
     #[arg(long = "meeting", value_parser = parse_uuid)]
     pub meetings: Vec<Uuid>,
     /// Record consent for a person's voice profile (`<person-id>` for

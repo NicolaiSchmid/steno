@@ -1256,6 +1256,20 @@ impl June for FakeJune {
         Ok(())
     }
 
+    fn start_sync(&self) -> BoundaryResult<()> {
+        let mut state = lock(&self.state);
+        if !state.signed_in {
+            return Err("not signed in".into());
+        }
+        state.syncing = true;
+        Ok(())
+    }
+
+    fn stop_sync(&self) -> BoundaryResult<()> {
+        lock(&self.state).syncing = false;
+        Ok(())
+    }
+
     fn voices(&self) -> Vec<JuneVoice> {
         lock(&self.voices).clone()
     }

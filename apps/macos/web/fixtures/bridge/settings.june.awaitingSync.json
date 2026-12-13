@@ -1,0 +1,20 @@
+{
+  "account" : {
+    "email" : "nicolai@example.com",
+    "name" : "Nicolai Schmid"
+  },
+  "meetingsToSync" : 0,
+  "needsSignIn" : false,
+  "profiles" : [
+
+  ],
+  "signedIn" : true,
+  "signingIn" : false,
+  "statements" : {
+    "confirmed" : "This person agreed that June keeps their voice profile to recognise them in my meetings.",
+    "own" : "This is my own voice. June may keep it to recognise me in my meetings.",
+    "version" : "2026-12-11"
+  },
+  "subtitle" : "Signed in as nicolai@example.com",
+  "syncing" : false
+}

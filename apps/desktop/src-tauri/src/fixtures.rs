@@ -78,6 +78,7 @@ fixtures![
     "onboarding.handoff",
     "settings.june",
     "settings.june.signedIn",
+    "settings.june.awaitingSync",
     "params.settings.june.setConsent",
 ];
 
@@ -113,6 +114,7 @@ const REPLY_ALIASES: &[(&str, &[&str])] = &[
             "meeting.setKeepAudio",
             "settings.iphone.pairAgain",
             "settings.june.signOut",
+            "settings.june.stopSync",
         ],
     ),
     (
@@ -213,6 +215,7 @@ mod tests {
             "onboarding.handoff",
             "settings.june",
             "settings.june.signedIn",
+            "settings.june.awaitingSync",
         ] {
             assert!(fixture(key).is_some(), "{key} is recorded");
             assert!(

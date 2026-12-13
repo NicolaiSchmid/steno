@@ -132,6 +132,10 @@ const FIXTURES: &[(&str, Reencode)] = &[
     ("settings.june", reencode::<JuneSettingsSnapshot>),
     ("settings.june.signedIn", reencode::<JuneSettingsSnapshot>),
     (
+        "settings.june.awaitingSync",
+        reencode::<JuneSettingsSnapshot>,
+    ),
+    (
         "params.settings.june.setConsent",
         reencode::<JuneConsentParams>,
     ),

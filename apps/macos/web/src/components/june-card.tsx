@@ -1,6 +1,7 @@
 import {
 	CircleAlertIcon,
 	CloudIcon,
+	CloudUploadIcon,
 	InfoIcon,
 	TriangleAlertIcon,
 	UserRoundIcon,
@@ -25,6 +26,20 @@ import { usePlatform } from "@/lib/platform";
  */
 export const JUNE_RECEIVES =
 	"June receives the transcript, summary, speaker names and suggestions, and the voice profiles you consented to. Never audio.";
+
+/** What "Sync with June now" sends, asked once after signing in. */
+export const SYNC_QUESTION =
+	"Steno sends every meeting on this computer to June, then each new one as it finishes. Never audio.";
+
+/** "Sending 12 meetings to June…" while a sync counts down, else null. */
+export function sendingLine(left: number): string | null {
+	if (left <= 0) {
+		return null;
+	}
+	return left === 1
+		? "Sending 1 meeting to June…"
+		: `Sending ${left} meetings to June…`;
+}
 
 /** "Last synced 12:50" in the viewer's time, or null before the first sync. */
 export function lastSyncedLine(at: string | undefined): string | null {
@@ -93,8 +108,9 @@ function OperationError({ june }: { june: JuneSettingsSnapshot }) {
 /**
  * June mode's account card, beside local mode: signed out it offers
  * "Sign in with June" and says what June would receive; signed in it shows
- * the account, the sync's state and Sign out. Shown only where the host
- * publishes `settings.june`.
+ * the account and Sign out, then asks whether to sync with June now
+ * (signing in sends nothing); syncing it shows the sync's state and Stop
+ * syncing. Shown only where the host publishes `settings.june`.
  */
 export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 	const client = useBridge();
@@ -134,30 +150,77 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 	}
 
 	const account = june.account?.email ?? june.account?.name ?? "June account";
-	const synced = lastSyncedLine(june.lastSyncedAt);
+	const accountRow = (
+		<FormRow
+			control={
+				<>
+					<FormValue
+						data-testid="june-account"
+						icon={<UserRoundIcon aria-hidden="true" />}
+					>
+						{account}
+					</FormValue>
+					<Button
+						data-testid="june-sign-out"
+						onClick={() => send(client, "settings.june.signOut")}
+						size="sm"
+						variant="outline"
+					>
+						Sign out
+					</Button>
+				</>
+			}
+			description={june.syncing ? undefined : "Not syncing with June yet."}
+			label="Signed in"
+		/>
+	);
+
+	if (!june.syncing) {
+		return (
+			<FormCard data-testid="june-card" footer={JUNE_RECEIVES} title="June">
+				{accountRow}
+				<OperationError june={june} />
+				<Callout
+					actions={
+						<Button
+							data-testid="june-start-sync"
+							onClick={() => send(client, "settings.june.startSync")}
+							size="sm"
+							variant="primary"
+						>
+							Sync with June now
+						</Button>
+					}
+					data-testid="june-sync-question"
+					description={SYNC_QUESTION}
+					icon={<CloudUploadIcon aria-hidden="true" />}
+					title="Sync your meetings with June?"
+					variant="info"
+				/>
+			</FormCard>
+		);
+	}
+
+	const progress =
+		sendingLine(june.meetingsToSync) ??
+		lastSyncedLine(june.lastSyncedAt) ??
+		"Not synced yet.";
 	return (
 		<FormCard data-testid="june-card" footer={JUNE_RECEIVES} title="June">
+			{accountRow}
 			<FormRow
 				control={
-					<>
-						<FormValue
-							data-testid="june-account"
-							icon={<UserRoundIcon aria-hidden="true" />}
-						>
-							{account}
-						</FormValue>
-						<Button
-							data-testid="june-sign-out"
-							onClick={() => send(client, "settings.june.signOut")}
-							size="sm"
-							variant="outline"
-						>
-							Sign out
-						</Button>
-					</>
+					<Button
+						data-testid="june-stop-sync"
+						onClick={() => send(client, "settings.june.stopSync")}
+						size="sm"
+						variant="outline"
+					>
+						Stop syncing
+					</Button>
 				}
-				description={synced ?? "Not synced yet."}
-				label="Signed in"
+				description={<span data-testid="june-sync-progress">{progress}</span>}
+				label="Syncing every meeting"
 			/>
 			<OperationError june={june} />
 			{june.needsSignIn ? (
@@ -193,7 +256,7 @@ export function JuneVoiceProfilesCard({
 	june: JuneSettingsSnapshot;
 }) {
 	const client = useBridge();
-	if (!june.signedIn || june.profiles.length === 0) {
+	if (!june.signedIn || !june.syncing || june.profiles.length === 0) {
 		return null;
 	}
 	return (

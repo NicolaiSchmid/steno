@@ -94,6 +94,40 @@ impl Store {
         })
     }
 
+    /// The ready meetings `destination_id` is owed at `now`, oldest first:
+    /// its row `pending`, `failed` as in
+    /// [`meetings_with_unfinished_deliveries`](Self::meetings_with_unfinished_deliveries),
+    /// or no row at all. A destination that syncs the whole library (June)
+    /// reads this; the launch recovery does not, so a meeting without a row
+    /// is never re-exported to the other destinations.
+    pub fn meetings_owed_to(
+        &self,
+        destination_id: &str,
+        now: DateTime<Utc>,
+        retry_after: TimeDelta,
+    ) -> Result<Vec<Uuid>> {
+        self.read(|connection| {
+            query_all(
+                connection,
+                "SELECT meeting.id AS id FROM meeting LEFT JOIN delivery \
+                 ON delivery.meetingID = meeting.id AND delivery.destinationID = ?1 \
+                 WHERE meeting.state = ?2 AND (delivery.id IS NULL OR delivery.status = ?3 \
+                 OR (delivery.status = ?4 AND (delivery.lastAttemptAt IS NULL \
+                 OR delivery.lastAttemptAt < ?5 OR delivery.lastAttemptAt > ?6))) \
+                 ORDER BY meeting.startedAt, meeting.id",
+                params![
+                    destination_id,
+                    MeetingStateKind::Ready.as_str(),
+                    DeliveryStatusKind::Pending.as_str(),
+                    DeliveryStatusKind::Failed.as_str(),
+                    DbDate(now - retry_after),
+                    DbDate(now),
+                ],
+                |row| row.col::<DbUuid>("id"),
+            )
+        })
+    }
+
     pub fn deliveries(&self, meeting_id: Uuid) -> Result<Vec<Delivery>> {
         self.read(|connection| {
             query_all(

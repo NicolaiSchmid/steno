@@ -129,6 +129,8 @@ export const bridgeMethods = [
 	"settings.june.signIn",
 	"settings.june.cancelSignIn",
 	"settings.june.signOut",
+	"settings.june.startSync",
+	"settings.june.stopSync",
 	"settings.june.setConsent",
 	"onboarding.request",
 	"onboarding.skip",
@@ -814,11 +816,16 @@ export type PhoneSettingsSnapshot = z.infer<typeof phoneSettingsSnapshot>;
 
 export const juneConsentKind = z.enum(["self", "confirmed"]);
 
-/** Rust host only: June mode (`.plans/2026-12-11-june-sync.md`). */
+/**
+ * Rust host only: June mode (`.plans/2026-12-11-june-sync.md`). Signed in
+ * and syncing are separate (`.plans/2026-12-13-june-full-sync.md`).
+ */
 export const juneSettingsSnapshot = z
 	.object({
 		subtitle: z.string(),
 		signedIn: z.boolean(),
+		syncing: z.boolean(),
+		meetingsToSync: z.number().int().nonnegative(),
 		signingIn: z.boolean(),
 		account: z
 			.object({ email: z.string().optional(), name: z.string().optional() })
@@ -1128,6 +1135,8 @@ export const methodParams = {
 	"settings.june.signIn": null,
 	"settings.june.cancelSignIn": null,
 	"settings.june.signOut": null,
+	"settings.june.startSync": null,
+	"settings.june.stopSync": null,
 	"settings.june.setConsent": juneConsentParams,
 	"onboarding.request": permissionKindParams,
 	"onboarding.skip": permissionKindParams,
@@ -1161,6 +1170,7 @@ export const methodReplies = {
 	"settings.recording.chooseFolder": chosenPathReply,
 	"settings.iphone.pairAgain": confirmReply,
 	"settings.june.signOut": confirmReply,
+	"settings.june.stopSync": confirmReply,
 	"settings.export.chooseVault": chosenPathReply,
 	"onboarding.chooseVault": chosenPathReply,
 	"ui.confirmDestructive": confirmReply,
@@ -1233,5 +1243,6 @@ export const fixtureSchemas = {
 	"settings.iphone.waiting": phoneSettingsSnapshot,
 	"onboarding.handoff": onboardingSnapshot,
 	"settings.june.signedIn": juneSettingsSnapshot,
+	"settings.june.awaitingSync": juneSettingsSnapshot,
 	"params.settings.june.setConsent": juneConsentParams,
 } as const satisfies Record<string, z.ZodTypeAny>;
