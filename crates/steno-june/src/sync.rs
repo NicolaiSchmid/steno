@@ -11,9 +11,7 @@ use steno_core::{Destination, Person, SecretStore, Settings, Store};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::auth::{
-    AuthError, Pkce, SignInMethod, TokenEndpoint, WorkosTokenEndpoint, authorize_url,
-};
+use crate::auth::{AuthError, Pkce, TokenEndpoint, WorkosTokenEndpoint, authorize_url};
 use crate::config::JuneEndpoints;
 use crate::destination::JuneDestination;
 use crate::engine::{Connect, Link, RedeliveredHook, SyncStatus};
@@ -282,11 +280,7 @@ impl JuneSync {
     /// Signs in through the system browser: `open` opens the page, the
     /// loopback listener takes the answer. On success the mode is saved
     /// and the loop starts.
-    pub async fn sign_in(
-        &self,
-        method: SignInMethod,
-        open: &(dyn Fn(&str) + Send + Sync),
-    ) -> Result<Account, AuthError> {
+    pub async fn sign_in(&self, open: &(dyn Fn(&str) + Send + Sync)) -> Result<Account, AuthError> {
         let endpoints = JuneEndpoints::for_new_sign_in();
         let cancel = Arc::new(Notify::new());
         // One attempt at a time: a new one cancels the one before.
@@ -298,7 +292,7 @@ impl JuneSync {
         {
             previous.notify_one();
         }
-        let outcome = self.sign_in_with(&endpoints, method, open, &cancel).await;
+        let outcome = self.sign_in_with(&endpoints, open, &cancel).await;
         let mut current = self.sign_in.lock().unwrap_or_else(PoisonError::into_inner);
         if current
             .as_ref()
@@ -312,7 +306,6 @@ impl JuneSync {
     async fn sign_in_with(
         &self,
         endpoints: &JuneEndpoints,
-        method: SignInMethod,
         open: &(dyn Fn(&str) + Send + Sync),
         cancel: &Notify,
     ) -> Result<Account, AuthError> {
@@ -320,7 +313,7 @@ impl JuneSync {
         let pkce = Pkce::new();
         let loopback = Loopback::bind(&endpoints.redirect_ports).await?;
         let redirect_uri = loopback.redirect_uri();
-        let url = authorize_url(endpoints, method, &redirect_uri, &pkce)?;
+        let url = authorize_url(endpoints, &redirect_uri, &pkce)?;
         open(url.as_str());
         let code = tokio::select! {
             code = loopback.code(&pkce.state) => code?,

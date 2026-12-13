@@ -30,7 +30,7 @@ import Testing
   static let rustOnly = [
     "onboarding.import", "meeting.detail.keyWithheld", "settings.iphone.waiting",
     "onboarding.handoff", "settings.june", "settings.june.signedIn",
-    "params.settings.june.signIn", "params.settings.june.setConsent",
+    "params.settings.june.setConsent",
   ]
 
   static func url(_ name: String) -> URL {

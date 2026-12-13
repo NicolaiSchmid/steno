@@ -78,7 +78,6 @@ fixtures![
     "onboarding.handoff",
     "settings.june",
     "settings.june.signedIn",
-    "params.settings.june.signIn",
     "params.settings.june.setConsent",
 ];
 

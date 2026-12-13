@@ -5,6 +5,7 @@ import {
 	TriangleAlertIcon,
 	UserRoundIcon,
 } from "lucide-react";
+import juneIcon from "@/assets/june-icon.svg";
 import type { JuneSettingsSnapshot } from "@/bridge/contract";
 import { send, useBridge } from "@/bridge/hooks";
 import {
@@ -17,8 +18,6 @@ import {
 	Switch,
 } from "@/components/ui";
 import { usePlatform } from "@/lib/platform";
-
-type SignInMethod = "google" | "microsoft" | "email";
 
 /**
  * What June receives in June mode, the one sentence the README and the
@@ -42,38 +41,28 @@ export function lastSyncedLine(at: string | undefined): string | null {
 	})}`;
 }
 
-function SignInButtons({ disabled }: { disabled: boolean }) {
+/**
+ * The one way in: June's sign-in page offers Google, Microsoft, email and
+ * single sign-on itself, so Steno asks for nothing first.
+ */
+function SignInButton({ disabled }: { disabled: boolean }) {
 	const client = useBridge();
-	const signIn = (method: SignInMethod) =>
-		send(client, "settings.june.signIn", { method });
 	return (
-		<div className="flex flex-wrap gap-2">
+		<div className="px-3 pb-3">
 			<Button
-				data-testid="june-sign-in-google"
+				className="h-11 w-full gap-2.5 text-title"
+				data-testid="june-sign-in"
 				disabled={disabled}
-				onClick={() => signIn("google")}
-				size="sm"
+				onClick={() => send(client, "settings.june.signIn")}
 				variant="primary"
 			>
-				Sign in with Google
-			</Button>
-			<Button
-				data-testid="june-sign-in-microsoft"
-				disabled={disabled}
-				onClick={() => signIn("microsoft")}
-				size="sm"
-				variant="outline"
-			>
-				Sign in with Microsoft
-			</Button>
-			<Button
-				data-testid="june-sign-in-email"
-				disabled={disabled}
-				onClick={() => signIn("email")}
-				size="sm"
-				variant="outline"
-			>
-				Sign in with email
+				<img
+					alt=""
+					aria-hidden="true"
+					className="size-5 shrink-0 rounded-full"
+					src={juneIcon}
+				/>
+				Sign in with June
 			</Button>
 		</div>
 	);
@@ -118,10 +107,6 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 				footer={`${localLine} ${JUNE_RECEIVES}`}
 				title="June"
 			>
-				<FormRow
-					description="Send finished meetings to your June account and keep them in step there."
-					label="Sign in with June"
-				/>
 				<OperationError june={june} />
 				{june.signingIn ? (
 					<Callout
@@ -141,9 +126,7 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 						variant="info"
 					/>
 				) : (
-					<div className="px-3 pb-3">
-						<SignInButtons disabled={false} />
-					</div>
+					<SignInButton disabled={false} />
 				)}
 			</FormCard>
 		);
@@ -193,11 +176,7 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 					variant="warning"
 				/>
 			) : null}
-			{june.needsSignIn ? (
-				<div className="px-3 pb-3">
-					<SignInButtons disabled={june.signingIn} />
-				</div>
-			) : null}
+			{june.needsSignIn ? <SignInButton disabled={june.signingIn} /> : null}
 		</FormCard>
 	);
 }

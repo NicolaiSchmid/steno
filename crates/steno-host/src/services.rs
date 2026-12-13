@@ -627,7 +627,7 @@ pub trait June: Send + Sync {
     fn state(&self) -> JuneState;
     /// Opens the sign-in page in the browser and waits for it to come back
     /// (minutes at most), so the host calls it with its lock released.
-    fn sign_in(&self, method: steno_bridge::JuneSignInMethod) -> BoundaryResult<()>;
+    fn sign_in(&self) -> BoundaryResult<()>;
     fn cancel_sign_in(&self);
     /// Stops the sync and returns to local mode; meetings stay here.
     fn sign_out(&self) -> BoundaryResult<()>;

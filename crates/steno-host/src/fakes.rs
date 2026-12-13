@@ -1228,7 +1228,7 @@ pub struct FakeJune {
     pub voices: Mutex<Vec<JuneVoice>>,
     pub refuse: Mutex<Option<String>>,
     pub deleted: Mutex<Vec<Uuid>>,
-    pub sign_ins: Mutex<Vec<steno_bridge::JuneSignInMethod>>,
+    pub sign_ins: Mutex<usize>,
 }
 
 impl June for FakeJune {
@@ -1236,8 +1236,8 @@ impl June for FakeJune {
         lock(&self.state).clone()
     }
 
-    fn sign_in(&self, method: steno_bridge::JuneSignInMethod) -> BoundaryResult<()> {
-        lock(&self.sign_ins).push(method);
+    fn sign_in(&self) -> BoundaryResult<()> {
+        *lock(&self.sign_ins) += 1;
         if let Some(reason) = lock(&self.refuse).clone() {
             return Err(reason.into());
         }
