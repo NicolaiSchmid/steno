@@ -1,7 +1,9 @@
 //! [`JuneSync`]: June mode for the app. It signs in and out, persists the
-//! mode in the settings (`june`), runs the sync loop while signed in and
-//! hands the delivery coordinator the `june` destination. Local mode, the
-//! default, never starts the loop and makes no call to June.
+//! mode in the settings (`june`), and once the user agreed to sync
+//! (`.plans/2026-12-13-june-full-sync.md`) runs the sync loop and hands the
+//! delivery coordinator the `june` destination. Local mode, the default,
+//! and a sign-in without that agreement never start the loop and make no
+//! call to June.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -36,6 +38,9 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub struct JuneStatus {
     /// Signed in: June mode.
     pub signed_in: bool,
+    /// Signed in and the user agreed to sync: the loop runs and every
+    /// ready meeting goes to June.
+    pub syncing: bool,
     /// A sign-in is waiting for the browser.
     pub signing_in: bool,
     pub account: Option<Account>,
@@ -183,9 +188,13 @@ impl JuneSync {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts the loop when the settings say June mode and it is not
-    /// running. A failure to start is logged; local mode is unaffected.
+    /// Starts the loop when the settings say June mode, the user agreed to
+    /// sync and it is not running. A failure to start is logged; local mode
+    /// is unaffected.
     pub fn start(&self) {
+        if !self.state.read(|state| state.syncing) {
+            return;
+        }
         let settings = match self.store.settings() {
             Ok(settings) => settings,
             Err(error) => {
@@ -268,6 +277,33 @@ impl JuneSync {
             // destination: wait for it, and refuse the next.
             running.link.close().await;
         }
+    }
+
+    /// Syncs with June from now on, as the user agreed after signing in:
+    /// remembered across launches, the loop starts and sends every ready
+    /// meeting. Refused while signed out.
+    pub async fn start_syncing(&self) -> BoundaryResult<()> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let signed_in = self
+            .store
+            .settings()
+            .is_ok_and(|settings| settings.june.is_some());
+        if !signed_in {
+            return Err("Steno is not signed in to June.".into());
+        }
+        self.state.update(|state| state.syncing = true);
+        self.start();
+        Ok(())
+    }
+
+    /// Stops syncing and stays signed in: the loop stops, and the June
+    /// delivery rows go, so syncing again compares every meeting with June
+    /// afresh. The meetings already in June stay there.
+    pub async fn stop_syncing(&self) -> BoundaryResult<()> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.state.update(|state| state.syncing = false);
+        self.stop().await;
+        self.local.forget_june_deliveries().await
     }
 
     /// The `june` destination while June mode runs; `None` in local mode.
@@ -471,11 +507,13 @@ impl JuneSync {
     #[must_use]
     pub fn status(&self) -> JuneStatus {
         let settings = self.store.settings().ok();
+        let signed_in = settings
+            .as_ref()
+            .is_some_and(|settings| settings.june.is_some());
         let running = self.running();
         JuneStatus {
-            signed_in: settings
-                .as_ref()
-                .is_some_and(|settings| settings.june.is_some()),
+            signed_in,
+            syncing: signed_in && self.state.read(|state| state.syncing),
             signing_in: self
                 .sign_in
                 .lock()
@@ -497,10 +535,19 @@ impl JuneSync {
         }
     }
 
-    /// The user deleted a meeting here.
+    /// The user deleted a meeting here. Signed in but not syncing, the
+    /// deletion is remembered and goes once syncing starts (June may have
+    /// the meeting from an earlier sync).
     pub fn meeting_deleted_here(&self, meeting_id: Uuid) {
         if let Some(running) = self.running().as_ref() {
             running.link.meeting_deleted_here(meeting_id);
+        } else {
+            self.state.update(|state| {
+                if state.account.is_some() {
+                    state.deleted_in_june.remove(&meeting_id);
+                    state.deleted_here.insert(meeting_id);
+                }
+            });
         }
     }
 

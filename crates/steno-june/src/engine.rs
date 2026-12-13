@@ -6,7 +6,8 @@
 //!   coordinator's `june` row, at the same points as the Obsidian export
 //!   (end of processing, summary re-run, renamed speakers, Re-export). A row
 //!   left pending or failed is retried by the loop with backoff, not only
-//!   at the next launch.
+//!   at the next launch, and every ready meeting without a row (finished
+//!   before syncing started, or while it was off) goes on the next pass.
 //! - **Deletion in June.** `changes` reports a tombstone, or `putMeeting`
 //!   answers `deleted`: the meeting's rows, audio and transcript go here
 //!   (the vault note stays), then the deletion is acknowledged. A meeting
@@ -45,6 +46,9 @@ pub struct SyncStatus {
     pub last_error: Option<String>,
     /// June stopped accepting the sign-in: the user signs in again.
     pub needs_sign_in: bool,
+    /// Meetings the pass under way still has to send; the first sync of a
+    /// large library counts down here.
+    pub meetings_to_sync: usize,
 }
 
 /// The waits between passes after failures: 30 s doubling to 30 min, back
@@ -759,8 +763,9 @@ impl Link {
         Ok(Some(outcome))
     }
 
-    /// Delivers the June rows still owed, through `destination`, as the
-    /// delivery coordinator would, and saves each row.
+    /// Delivers the meetings June is owed (never sent, or a row still
+    /// owed), through `destination`, as the delivery coordinator would, and
+    /// saves each row.
     pub async fn redeliver(
         &self,
         destination: &JuneDestination,
@@ -772,6 +777,10 @@ impl Link {
             .june_backlog(now, retry_after)
             .await
             .map_err(local_error)?;
+        // Counts down per meeting done with; one left for the next pass
+        // (June or the sign-in gone) stays counted.
+        let mut left = backlog.len();
+        self.set_status(|status| status.meetings_to_sync = left);
         for meeting_id in backlog {
             match self.deliver_one(destination, meeting_id).await? {
                 Some(Ok(())) => {
@@ -791,6 +800,8 @@ impl Link {
                 }
                 _ => {}
             }
+            left -= 1;
+            self.set_status(|status| status.meetings_to_sync = left);
         }
         Ok(())
     }

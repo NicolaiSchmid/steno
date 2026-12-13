@@ -2866,6 +2866,34 @@ impl BridgeHost for Host {
         Ok(ConfirmReply { confirmed: true })
     }
 
+    /// "Sync with June now": every ready meeting goes from now on.
+    fn settings_june_start_sync(&self) -> Outcome<()> {
+        let Some(june) = self.shared.services.june.clone() else {
+            return Err(BridgeError::failed("June is not available in this app."));
+        };
+        let outcome = june.start_sync();
+        self.finish_june(outcome, crate::settings::june::START_SYNC_FAILED);
+        Ok(())
+    }
+
+    /// Asks first; stopping keeps the sign-in and every meeting.
+    fn settings_june_stop_sync(&self) -> Outcome<ConfirmReply> {
+        let Some(june) = self.shared.services.june.clone() else {
+            return Ok(ConfirmReply { confirmed: false });
+        };
+        let prompt = ConfirmDestructiveParams {
+            title: "Stop syncing with June?".to_owned(),
+            message: "Steno stops sending meetings to June and stays signed in. The meetings already in June stay there.".to_owned(),
+            confirm_title: "Stop syncing".to_owned(),
+        };
+        if !self.confirm(&prompt) {
+            return Ok(ConfirmReply { confirmed: false });
+        }
+        let outcome = june.stop_sync();
+        self.finish_june(outcome, crate::settings::june::STOP_SYNC_FAILED);
+        Ok(ConfirmReply { confirmed: true })
+    }
+
     fn settings_june_set_consent(&self, params: JuneConsentParams) -> Outcome<()> {
         if let Some(june) = &self.shared.services.june {
             june.set_consent(params.person_id, params.consent);
