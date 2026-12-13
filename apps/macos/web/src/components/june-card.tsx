@@ -50,10 +50,11 @@ function SignInButton({ disabled }: { disabled: boolean }) {
 	return (
 		<div className="px-3 pb-3">
 			<Button
-				className="h-11 w-full gap-2.5 text-title"
+				className="w-full"
 				data-testid="june-sign-in"
 				disabled={disabled}
 				onClick={() => send(client, "settings.june.signIn")}
+				size="lg"
 				variant="primary"
 			>
 				<img
