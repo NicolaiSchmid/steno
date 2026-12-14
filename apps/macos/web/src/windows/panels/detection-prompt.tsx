@@ -14,8 +14,9 @@ import {
 /**
  * The detection prompt
  * (`#/panel/prompt?app=<name>&seconds=<n>&raised=<n>`), laid out as
- * Jamie's: "<App> opened the microphone" and one line under it, a soft
- * Record button carrying the app icon, and a quiet X. No countdown on
+ * Jamie's, at Jamie's size (about 416 by 72): "<App> opened the
+ * microphone" and one short line under it, a soft Record button carrying
+ * the app icon, and a quiet X. No countdown on
  * screen: nothing is at stake when the prompt closes, and the host times
  * it out. The shell opens the panel with the request in the
  * route and hides it when the host clears the prompt. Both buttons tell
@@ -65,26 +66,26 @@ export function DetectionPrompt({
 
 	return (
 		<PanelBar
-			className="h-18 min-w-[400px] max-w-[560px] gap-5 pr-3 pl-6"
+			className="h-18 min-w-[416px] max-w-[520px] gap-4 pr-2 pl-5"
 			data-testid="detection-prompt"
 			ref={bar}
 		>
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<p
-					className="truncate font-semibold text-foreground text-reading"
+					className="truncate font-medium text-foreground text-reading"
 					data-testid="prompt-title"
 				>
 					{request.appName} opened the microphone
 				</p>
 				<p className="truncate text-label text-muted-foreground">
-					Record with Steno? Audio stays on this device.
+					Audio stays on this device.
 				</p>
 			</div>
 			<button
 				aria-label="Record with Steno"
 				className={cn(
 					softButtonClass,
-					"ml-auto h-12 gap-2.5 pr-4 pl-2.5 font-semibold text-reading",
+					"ml-auto h-11 gap-2 pr-3.5 pl-2 font-semibold text-reading",
 				)}
 				data-testid="prompt-record"
 				onClick={() => answer("recordFromPrompt")}
@@ -92,11 +93,11 @@ export function DetectionPrompt({
 			>
 				<img
 					alt=""
-					className="size-7 rounded-md"
+					className="size-6 rounded-md"
 					draggable={false}
-					height={28}
+					height={24}
 					src={appIcon}
-					width={28}
+					width={24}
 				/>
 				Record
 			</button>
