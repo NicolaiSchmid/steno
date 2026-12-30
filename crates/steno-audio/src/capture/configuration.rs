@@ -248,7 +248,7 @@ pub enum DeviceChangeReason {
     ChosenInputRecheck,
     /// The system lane has sounded like broadband noise for
     /// `LaneHealth::WINDOW` (`realtime::lane_health`): restarted once per
-    /// recording, over a watched backend.
+    /// recording, over a watched backend; the restarts go on until one runs.
     SystemLaneNoise,
 }
 

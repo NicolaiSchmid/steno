@@ -1514,9 +1514,13 @@ impl Core {
             on_the_fallback,
             default_first: stalled_again,
             stall_may_be_the_microphone,
+            // A restart for noise follows a capture that still ran: it must
+            // not end the recording.
             until_it_runs: matches!(
                 reason,
-                DeviceChangeReason::AudioServiceRestarted | DeviceChangeReason::DeliveryStalled
+                DeviceChangeReason::AudioServiceRestarted
+                    | DeviceChangeReason::DeliveryStalled
+                    | DeviceChangeReason::SystemLaneNoise
             ),
             awaits_delivery: watch.is_some(),
             continues: if stalled && (soon || before_delivering) {
@@ -1532,8 +1536,8 @@ impl Core {
     /// buys nothing (the stream was on the fallback, or the chosen
     /// microphone did not run and the stall may be its own). With
     /// `plan.default_first` the default goes first, once. A last restart
-    /// that did not run, or any after a stall or an audio service restart
-    /// (`plan.until_it_runs`), is not the end: restarts go on until one runs
+    /// that did not run, or any after a stall, an audio service restart or
+    /// a noisy system lane (`plan.until_it_runs`), is not the end: restarts go on until one runs
     /// or the stop. `Exhausted` when they all failed, `Abandoned` when
     /// `stop()` cancelled or the recording is gone.
     fn restart_backend(

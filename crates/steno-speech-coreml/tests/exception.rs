@@ -7,7 +7,7 @@
 use objc2_foundation::{NSException, NSString};
 use steno_speech::{
     AdaptiveEnergyVad, DecoderState, DecoderStep, EncoderOutput, Features, JointDecision,
-    LanguageTagger, ModelShape, SpeechBackend, Transcriber, VadConfig, Vocab,
+    LanguageTagger, ModelShape, PipelineConfig, SpeechBackend, Transcriber, VadConfig, Vocab,
 };
 use steno_speech_coreml::SpeechError;
 use steno_speech_coreml::coreml::contained;
@@ -103,7 +103,12 @@ fn an_exception_in_a_model_call_fails_the_transcription_and_the_process_lives() 
             config: VadConfig::default(),
         }),
         LanguageTagger::new(),
-        pipeline_config(),
+        // The bursts are noise, which the voice gate would keep from the
+        // model this test needs to call.
+        PipelineConfig {
+            decode_voiceless: true,
+            ..pipeline_config()
+        },
     )
     .with_more_workers(vec![backend; 3]);
     let audio = bursts();
