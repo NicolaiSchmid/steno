@@ -1941,8 +1941,8 @@ fn a_noisy_system_lane_is_restarted_once_then_warned_about() {
     assert!(!result.statistics.system_lane_silent);
 }
 
-/// A system lane that carries a tone, structured as a voice is, is never
-/// taken for noise.
+/// A system lane that carries a tone, its power in one band as a voice's
+/// is in its formants, is never taken for noise.
 #[test]
 fn a_tone_on_the_system_lane_is_not_noise() {
     let directory = tempfile::tempdir().unwrap();
