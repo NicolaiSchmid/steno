@@ -1,9 +1,9 @@
 //! The pipeline above the tensors: VAD regions, the partition into owned spans
 //! ([`partition`]: pause-aligned chunks and extra windows over the gaps), one
 //! decode per span that holds a voice ([`has_voice`]) with an empty-decode
-//! recovery for a chunk, the spans' words
-//! joined in order (`join`), then words, segments and the language tag. Generic
-//! over [`SpeechBackend`]; a fake backend drives it in tests.
+//! recovery for a chunk, the spans' words joined in order (`join`), then
+//! words, segments and the language tag. Generic over [`SpeechBackend`]; a
+//! fake backend drives it in tests.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
