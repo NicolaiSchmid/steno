@@ -134,7 +134,7 @@ pub struct Event {
     pub is_all_day: bool,
     pub participants: Vec<Participant>,
     /// `URL`, `location` and `notes`, the fields a video call's link sits
-    /// in; the user's data, never logged.
+    /// in; the user's data, which Steno never logs.
     pub url: Option<String>,
     pub location: Option<String>,
     pub notes: Option<String>,

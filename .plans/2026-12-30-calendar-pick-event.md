@@ -25,9 +25,9 @@ hours (`LONGEST_CALL`). Then:
   recording is the starting one, even over a longer event still under way.
 - Otherwise events under way win over events ahead; the 15-minute
   look-ahead stays.
-- Within each group (handover, under way, ahead) an event with a video link comes
-  first, then the latest start (under way) or the soonest (ahead), then the
-  smaller id.
+- Within each group (handover, under way, ahead) an event with a video link
+  comes first, then the earliest start (handover, ahead) or the latest
+  (under way), then the smaller id.
 
 An event without attendees or a link is dropped even when short: recordings
 start on a detected call, and a personal block is the wrong title more often
@@ -41,8 +41,8 @@ than an in-person meeting nobody was invited to is the right one.
 - `steno-services`: `mentions_video_link` matches the common video services'
   hosts (Zoom, Meet, Teams, Webex, Whereby, Jitsi, FaceTime, GoTo), not
   followed by a letter or digit so links wrapped by mail scanners count, in
-  those three fields; only the boolean leaves the calendar module. The text is never
-  logged or stored.
+  those three fields; only the boolean leaves the calendar module. The text
+  is never logged or stored.
 - Swift: `Sources/StenoCore/Model/Calendar.swift` has the old rule, but no
   release builds the Swift app any more (`desktop-release.yml` ships the Tauri
   shell), so it stays unchanged.

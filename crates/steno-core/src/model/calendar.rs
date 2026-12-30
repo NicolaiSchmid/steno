@@ -50,13 +50,16 @@ pub const LONGEST_CALL: TimeDelta = TimeDelta::hours(3);
 pub const HANDOVER: TimeDelta = TimeDelta::minutes(5);
 
 /// The event a recording starting at `now` most likely belongs to, among the
-/// events that [can be a call](CalendarEvent::can_be_a_call). When an event
-/// under way ends within [`HANDOVER`] and another starts within [`HANDOVER`]
-/// of `now`, before or after, the recording is the starting one: the soonest
-/// to start of those. Otherwise the most recently started event under way,
-/// else the soonest one starting within `lookahead`. In each group an event
-/// with a video link comes first. Ties go to the smaller `id`, so the order
-/// of `events` never matters.
+/// events that [can be a call](CalendarEvent::can_be_a_call):
+///
+/// 1. When an event under way ends within [`HANDOVER`], the earliest to
+///    start of the events starting within [`HANDOVER`] of `now`, before or
+///    after, that do not end within it themselves: the next meeting begins.
+/// 2. Otherwise the most recently started event under way.
+/// 3. Otherwise the soonest one starting within `lookahead`.
+///
+/// In each step an event with a video link comes first. Ties go to the
+/// smaller `id`, so the order of `events` never matters.
 #[must_use]
 pub fn pick_event(
     events: &[CalendarEvent],
@@ -66,34 +69,31 @@ pub fn pick_event(
     let calls = || events.iter().filter(|event| event.can_be_a_call());
     let ends_soon = |event: &CalendarEvent| event.end - now <= HANDOVER;
     let under_way = |event: &&CalendarEvent| event.start <= now && now < event.end;
-    let soonest = |a: &&CalendarEvent, b: &&CalendarEvent| {
-        b.has_video_link
-            .cmp(&a.has_video_link)
+    let video_first =
+        |a: &&CalendarEvent, b: &&CalendarEvent| b.has_video_link.cmp(&a.has_video_link);
+    let earliest = |a: &&CalendarEvent, b: &&CalendarEvent| {
+        video_first(a, b)
             .then_with(|| a.start.cmp(&b.start))
             .then_with(|| a.id.cmp(&b.id))
     };
-    let handover = calls()
-        .filter(under_way)
-        .any(ends_soon)
-        .then(|| {
-            calls()
-                .filter(|event| (event.start - now).abs() <= HANDOVER && !ends_soon(event))
-                .min_by(soonest)
-        })
-        .flatten();
+    let latest = |a: &&CalendarEvent, b: &&CalendarEvent| {
+        video_first(a, b)
+            .then_with(|| b.start.cmp(&a.start))
+            .then_with(|| a.id.cmp(&b.id))
+    };
+    let handover = if calls().filter(under_way).any(ends_soon) {
+        calls()
+            .filter(|event| (event.start - now).abs() <= HANDOVER && !ends_soon(event))
+            .min_by(earliest)
+    } else {
+        None
+    };
     handover
-        .or_else(|| {
-            calls().filter(under_way).max_by(|a, b| {
-                a.has_video_link
-                    .cmp(&b.has_video_link)
-                    .then_with(|| a.start.cmp(&b.start))
-                    .then_with(|| b.id.cmp(&a.id))
-            })
-        })
+        .or_else(|| calls().filter(under_way).min_by(latest))
         .or_else(|| {
             calls()
                 .filter(|event| event.start > now && event.start - now <= lookahead)
-                .min_by(soonest)
+                .min_by(earliest)
         })
 }
 
@@ -159,7 +159,7 @@ mod tests {
 
     /// One row per expectation, each also with the events reversed.
     #[test]
-    fn the_choice_follows_the_rule() {
+    fn under_way_comes_first_then_the_look_ahead() {
         let default = CALENDAR_LOOKAHEAD;
         let rows: Vec<Row> = vec![
             (
@@ -394,7 +394,7 @@ mod tests {
                 Some("long"),
             ),
             (
-                "a block alone does not take a meeting's end over",
+                "a block with nobody invited does not take over",
                 vec![
                     event("meeting", -28 * MINUTE, 2 * MINUTE),
                     alone("focus", 2 * MINUTE, 62 * MINUTE),

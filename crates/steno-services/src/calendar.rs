@@ -179,7 +179,7 @@ fn is_line_break(c: char) -> bool {
 }
 
 /// The hosts of the video call services whose links calendars carry.
-const VIDEO_HOSTS: [&str; 13] = [
+const VIDEO_HOSTS: &[&str] = &[
     "zoom.us",
     "zoom.com",
     "zoomgov.com",
@@ -197,7 +197,8 @@ const VIDEO_HOSTS: [&str; 13] = [
 
 /// Whether `text`, an event's link, location or notes, holds a link to a
 /// video call: one of [`VIDEO_HOSTS`] not followed by a letter or digit, so
-/// a link wrapped by a mail scanner (`%2F` for the slash) still counts.
+/// `zoom.usage` is none while a link wrapped by a mail scanner (`%2F` for the
+/// slash) still counts.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn mentions_video_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
