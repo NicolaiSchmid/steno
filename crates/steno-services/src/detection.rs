@@ -294,6 +294,9 @@ impl DetectionController {
         let enabled = {
             let mut state = self.state();
             let enabled = enabled && !state.stopped;
+            if state.enabled != enabled {
+                tracing::info!(enabled, "meeting detection turned on or off");
+            }
             state.enabled = enabled;
             if !enabled {
                 self.close(&mut state);
@@ -356,9 +359,19 @@ impl DetectionController {
             // raised in `recorder_changed`.
             let busy = self.recorder.is_busy();
             match event {
-                MeetingEvent::MicrophoneOpened { bundle_id, .. } => {
+                MeetingEvent::MicrophoneOpened { bundle_id, pid } => {
                     let app_name = (self.app_names)(bundle_id.as_deref());
                     let call_app = bundle_id.is_some().then(|| app_name.clone());
+                    let outcome = if busy {
+                        "passed to the recording"
+                    } else if !state.enabled {
+                        "no prompt: detection is off"
+                    } else if state.prompt.is_some() {
+                        "no prompt: one is up"
+                    } else {
+                        "prompting"
+                    };
+                    tracing::info!(app = ?bundle_id, pid, "microphone opened; {outcome}");
                     if busy {
                         Some(MicrophoneActivity::Opened { app_name: call_app })
                     } else {
@@ -369,6 +382,7 @@ impl DetectionController {
                     }
                 }
                 MeetingEvent::MicrophoneReleased => {
+                    tracing::info!(recording = busy, "microphone released");
                     self.close(&mut state);
                     busy.then_some(MicrophoneActivity::Released)
                 }
@@ -384,6 +398,7 @@ impl DetectionController {
     pub fn recorder_changed(&self) {
         let mut state = self.state();
         if state.prompt.is_some() && self.recorder.is_busy() {
+            tracing::info!("a recording started; the prompt is taken down");
             self.close(&mut state);
         }
     }
@@ -391,7 +406,9 @@ impl DetectionController {
     /// The X of prompt `number` (`None`: whichever is up). Nothing when that
     /// prompt is no longer up.
     pub fn dismissed(&self, number: Option<u64>) {
-        self.answered(number);
+        if let Some(prompt) = self.answered(number) {
+            tracing::info!(prompt = prompt.number, "the prompt was dismissed");
+        }
     }
 
     /// The Record of prompt `number`, as for [`Self::dismissed`]: a call
@@ -399,6 +416,7 @@ impl DetectionController {
     /// recorder refuses a second recording.
     pub fn record(&self, number: Option<u64>) {
         if let Some(prompt) = self.answered(number) {
+            tracing::info!(prompt = prompt.number, "the prompt was answered: record");
             self.recorder.start_call(prompt.call_app.as_deref());
         }
     }
@@ -417,6 +435,7 @@ impl DetectionController {
     fn raise(&self, state: &mut State, app_name: String, call_app: Option<String>) {
         state.raised += 1;
         let number = state.raised;
+        tracing::info!(prompt = number, "the prompt is shown");
         let countdown = Cancel::new();
         self.panel.show(Some(&DetectionPrompt {
             app_name,
@@ -452,6 +471,7 @@ impl DetectionController {
             .as_ref()
             .is_some_and(|prompt| prompt.number == number)
         {
+            tracing::info!(prompt = number, "the prompt timed out");
             self.close(&mut state);
         }
     }

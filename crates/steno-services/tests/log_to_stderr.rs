@@ -129,3 +129,30 @@ fn a_panic_writes_out_the_queued_lines_first() {
     assert_eq!(status.code(), Some(3), "{stderr}");
     assert_eq!(burst_lines(&stderr), PANIC_BURST, "{stderr}");
 }
+
+/// The file keeps Steno's `info` lines, which stderr leaves out, and a
+/// dependency's only from `warn`.
+#[test]
+fn the_log_file_keeps_stenos_info_lines() {
+    const ME: &str = "the_log_file_keeps_stenos_info_lines";
+    const FOLDER: &str = "STENO_LOG_FILE_CHILD_FOLDER";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        steno_services::log_to_stderr_and_file(steno_services::LOG_FILTER, folder);
+        tracing::info!(target: "steno_test", "a steno info line");
+        tracing::info!(target: "dependency", "a dependency info line");
+        tracing::warn!(target: "dependency", "a dependency warning");
+        steno_services::flush_logs();
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let Output { status, stderr, .. } = child(ME).env(FOLDER, folder.path()).output().unwrap();
+    let stderr = String::from_utf8(stderr).unwrap();
+    assert!(status.success(), "{status}: {stderr}");
+    assert!(!stderr.contains("a steno info line"), "{stderr}");
+    let file = std::fs::read_to_string(folder.path().join("steno.log")).unwrap();
+    assert!(file.contains("a steno info line"), "{file}");
+    assert!(!file.contains("a dependency info line"), "{file}");
+    assert!(file.contains("a dependency warning"), "{file}");
+    // No colour codes in the file.
+    assert!(!file.contains('\u{1b}'), "{file}");
+}

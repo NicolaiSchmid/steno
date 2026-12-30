@@ -61,7 +61,13 @@ use tauri::Manager;
 use crate::windows::BridgeWindow;
 
 fn main() {
-    steno_services::log_to_stderr(steno_services::LOG_FILTER);
+    // Stderr, and a file under the platform's log folder: an app opened
+    // from the Finder or at login has no stderr anyone reads.
+    steno_services::log_to_stderr_and_file(
+        steno_services::LOG_FILTER,
+        steno_core::StenoPaths::default_log_directory(),
+    );
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Steno started");
     // After the log output: a panic leaves a file under the support
     // directory, since an app opened from the Finder or at login has no
     // stderr anyone reads.
