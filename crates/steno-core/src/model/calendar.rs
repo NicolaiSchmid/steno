@@ -23,31 +23,68 @@ pub struct CalendarEvent {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     pub attendees: Vec<CalendarAttendee>,
+    /// The event's link, location or notes hold a video call's link.
+    pub has_video_link: bool,
+}
+
+impl CalendarEvent {
+    /// Whether the event can be a call: someone besides the calendar's owner
+    /// is invited, or it has a video link; and it lasts at most
+    /// [`LONGEST_CALL`]. A day-long block in a personal calendar is neither.
+    #[must_use]
+    pub fn can_be_a_call(&self) -> bool {
+        let invited = self.attendees.iter().any(|one| !one.is_current_user);
+        (invited || self.has_video_link) && self.end - self.start <= LONGEST_CALL
+    }
 }
 
 /// How far ahead [`pick_event`] looks for an event about to start, end
 /// included.
 pub const CALENDAR_LOOKAHEAD: TimeDelta = TimeDelta::minutes(15);
 
-/// The event a recording starting at `now` most likely belongs to: the most
-/// recently started event under way, otherwise the soonest one starting within
-/// `lookahead`. Ties go to the smaller `id`, so the order of `events` never
-/// matters.
+/// The longest event [`pick_event`] still takes for a call.
+pub const LONGEST_CALL: TimeDelta = TimeDelta::hours(3);
+
+/// How close to the recording's start one event has to end and the next
+/// begin for [`pick_event`] to take the next one.
+pub const HANDOVER: TimeDelta = TimeDelta::minutes(5);
+
+/// The event a recording starting at `now` most likely belongs to, among the
+/// events that [can be a call](CalendarEvent::can_be_a_call): the most
+/// recently started event under way, otherwise the soonest one starting
+/// within `lookahead`. An event under way that ends within [`HANDOVER`] gives
+/// way when another one starts within [`HANDOVER`] of `now`: the recording is
+/// the next meeting starting early. Within each of the two groups an event
+/// with a video link comes first. Ties go to the smaller `id`, so the order
+/// of `events` never matters.
 #[must_use]
 pub fn pick_event(
     events: &[CalendarEvent],
     now: DateTime<Utc>,
     lookahead: TimeDelta,
 ) -> Option<&CalendarEvent> {
-    let under_way = events
-        .iter()
+    let calls = || events.iter().filter(|event| event.can_be_a_call());
+    let ends_soon = |event: &CalendarEvent| event.end - now <= HANDOVER;
+    let next_one_starts =
+        calls().any(|event| (event.start - now).abs() <= HANDOVER && !ends_soon(event));
+    let under_way = calls()
         .filter(|event| event.start <= now && now < event.end)
-        .max_by(|a, b| a.start.cmp(&b.start).then_with(|| b.id.cmp(&a.id)));
+        .filter(|event| !(next_one_starts && ends_soon(event)))
+        .max_by(|a, b| {
+            a.has_video_link
+                .cmp(&b.has_video_link)
+                .then_with(|| a.start.cmp(&b.start))
+                .then_with(|| b.id.cmp(&a.id))
+        });
     under_way.or_else(|| {
-        events
-            .iter()
+        calls()
             .filter(|event| event.start > now && event.start - now <= lookahead)
-            .min_by(|a, b| a.start.cmp(&b.start).then_with(|| a.id.cmp(&b.id)))
+            .min_by(|a, b| {
+                b.has_video_link
+                    .cmp(&a.has_video_link)
+                    .then_with(|| a.start.cmp(&b.start))
+                    .then_with(|| a.id.cmp(&b.id))
+            })
     })
 }
 
@@ -59,15 +96,53 @@ mod tests {
         DateTime::from_timestamp(1_790_413_200, 0).unwrap()
     }
 
+    fn ada() -> CalendarAttendee {
+        CalendarAttendee {
+            name: "Ada".to_owned(),
+            email: Some("ada@example.com".to_owned()),
+            is_current_user: false,
+        }
+    }
+
+    fn me() -> CalendarAttendee {
+        CalendarAttendee {
+            name: "Me".to_owned(),
+            email: None,
+            is_current_user: true,
+        }
+    }
+
+    /// An event with someone invited and no video link.
     fn event(id: &str, start: i64, end: i64) -> CalendarEvent {
         CalendarEvent {
             id: id.to_owned(),
             title: format!("Title of {id}"),
             start: now() + TimeDelta::seconds(start),
             end: now() + TimeDelta::seconds(end),
-            attendees: Vec::new(),
+            attendees: vec![me(), ada()],
+            has_video_link: false,
         }
     }
+
+    /// An event with nobody else invited and no video link.
+    fn alone(id: &str, start: i64, end: i64) -> CalendarEvent {
+        CalendarEvent {
+            attendees: vec![me()],
+            ..event(id, start, end)
+        }
+    }
+
+    /// An event with a video link and nobody else invited.
+    fn video(id: &str, start: i64, end: i64) -> CalendarEvent {
+        CalendarEvent {
+            attendees: Vec::new(),
+            has_video_link: true,
+            ..event(id, start, end)
+        }
+    }
+
+    const MINUTE: i64 = 60;
+    const HOUR: i64 = 3600;
 
     fn picked(events: &[CalendarEvent], lookahead: TimeDelta) -> Option<&str> {
         pick_event(events, now(), lookahead).map(|event| event.id.as_str())
@@ -75,9 +150,9 @@ mod tests {
 
     /// One row per expectation, each also with the events reversed.
     #[test]
-    fn the_choice_follows_the_swift_rule() {
+    fn the_choice_follows_the_rule() {
         let default = CALENDAR_LOOKAHEAD;
-        let rows: Vec<(&str, Vec<CalendarEvent>, TimeDelta, Option<&str>)> = vec![
+        let rows: Vec<Row> = vec![
             (
                 "an event under way wins over a later one",
                 vec![event("later", 600, 1200), event("current", -600, 600)],
@@ -156,6 +231,181 @@ mod tests {
                 Some("c"),
             ),
         ];
+        check(rows);
+    }
+
+    /// Events that cannot be a call are never picked.
+    #[test]
+    fn only_an_event_that_can_be_a_call_names_a_recording() {
+        let default = CALENDAR_LOOKAHEAD;
+        let rows: Vec<Row> = vec![
+            (
+                "a single meeting under way",
+                vec![event("meeting", -10 * MINUTE, 20 * MINUTE)],
+                default,
+                Some("meeting"),
+            ),
+            (
+                "a single meeting in its last minutes, nothing after",
+                vec![event("meeting", -28 * MINUTE, 2 * MINUTE)],
+                default,
+                Some("meeting"),
+            ),
+            (
+                // A recording at 13:30 inside an 08:00-16:00 personal block.
+                "a long block alone in the calendar is no call",
+                vec![alone("block", -330 * MINUTE, 150 * MINUTE)],
+                default,
+                None,
+            ),
+            (
+                "a long block gives way to a call inside it",
+                vec![
+                    alone("block", -330 * MINUTE, 150 * MINUTE),
+                    event("call", 0, 30 * MINUTE),
+                ],
+                default,
+                Some("call"),
+            ),
+            (
+                "a block started later than a call does not win it",
+                vec![
+                    event("call", -20 * MINUTE, 10 * MINUTE),
+                    alone("block", -5 * MINUTE, 55 * MINUTE),
+                ],
+                default,
+                Some("call"),
+            ),
+            (
+                "a long event is no call even with someone invited",
+                vec![event("offsite", -4 * HOUR, HOUR)],
+                default,
+                None,
+            ),
+            (
+                "three hours exactly can still be a call",
+                vec![event("workshop", -HOUR, 2 * HOUR)],
+                default,
+                Some("workshop"),
+            ),
+            (
+                "an all-day event is no call",
+                vec![event("holiday", -13 * HOUR, 11 * HOUR)],
+                default,
+                None,
+            ),
+            (
+                "a video link alone makes a call",
+                vec![video("link", -MINUTE, 30 * MINUTE)],
+                default,
+                Some("link"),
+            ),
+        ];
+        check(rows);
+    }
+
+    /// A meeting ending gives way to the next starting; a video link comes
+    /// first.
+    #[test]
+    fn meetings_hand_over_and_video_links_come_first() {
+        let default = CALENDAR_LOOKAHEAD;
+        let rows: Vec<Row> = vec![
+            (
+                // 32 s before the hour: the 13:00-13:30 meeting still runs,
+                // the 13:30 call is the one starting.
+                "a meeting ending as the next begins hands over",
+                vec![
+                    event("previous", -(29 * MINUTE + 28), 32),
+                    event("next", 32, 30 * MINUTE + 32),
+                ],
+                default,
+                Some("next"),
+            ),
+            (
+                "back to back, a minute into the second",
+                vec![
+                    event("first", -31 * MINUTE, -MINUTE),
+                    event("second", -MINUTE, 29 * MINUTE),
+                ],
+                default,
+                Some("second"),
+            ),
+            (
+                "back to back, ten minutes before the change",
+                vec![
+                    event("first", -20 * MINUTE, 10 * MINUTE),
+                    event("second", 10 * MINUTE, 40 * MINUTE),
+                ],
+                default,
+                Some("first"),
+            ),
+            (
+                "the next one six minutes out leaves the current one",
+                vec![
+                    event("first", -26 * MINUTE, 4 * MINUTE),
+                    event("second", 6 * MINUTE, 36 * MINUTE),
+                ],
+                default,
+                Some("first"),
+            ),
+            (
+                "the next one five minutes out takes over",
+                vec![
+                    event("first", -26 * MINUTE, 4 * MINUTE),
+                    event("second", 5 * MINUTE, 35 * MINUTE),
+                ],
+                default,
+                Some("second"),
+            ),
+            (
+                "a block alone does not take a meeting's end over",
+                vec![
+                    event("meeting", -28 * MINUTE, 2 * MINUTE),
+                    alone("focus", 2 * MINUTE, 62 * MINUTE),
+                ],
+                default,
+                Some("meeting"),
+            ),
+            (
+                "under way, a video link wins over a later start",
+                vec![
+                    video("call", -20 * MINUTE, 40 * MINUTE),
+                    event("in person", -5 * MINUTE, 25 * MINUTE),
+                ],
+                default,
+                Some("call"),
+            ),
+            (
+                "ahead, a video link wins over a sooner start",
+                vec![
+                    event("in person", 2 * MINUTE, 30 * MINUTE),
+                    video("call", 10 * MINUTE, 40 * MINUTE),
+                ],
+                default,
+                Some("call"),
+            ),
+            (
+                "a meeting under way wins over a video call ahead",
+                vec![
+                    event("in person", -10 * MINUTE, 20 * MINUTE),
+                    video("call", 10 * MINUTE, 40 * MINUTE),
+                ],
+                default,
+                Some("in person"),
+            ),
+        ];
+        check(rows);
+    }
+
+    type Row = (
+        &'static str,
+        Vec<CalendarEvent>,
+        TimeDelta,
+        Option<&'static str>,
+    );
+
+    /// Each row's pick, also with the events reversed.
+    fn check(rows: Vec<Row>) {
         for (what, events, lookahead, expected) in rows {
             assert_eq!(picked(&events, lookahead), expected, "{what}");
             let reversed: Vec<CalendarEvent> = events.into_iter().rev().collect();
@@ -166,12 +416,7 @@ mod tests {
     /// The event itself comes back, with its title and attendees.
     #[test]
     fn the_picked_event_carries_its_title_and_attendees() {
-        let mut current = event("current", -60, 600);
-        current.attendees.push(CalendarAttendee {
-            name: "Ada".to_owned(),
-            email: Some("ada@example.com".to_owned()),
-            is_current_user: false,
-        });
+        let current = event("current", -60, 600);
         let events = vec![event("later", 600, 1200), current.clone()];
         assert_eq!(
             pick_event(&events, now(), CALENDAR_LOOKAHEAD),

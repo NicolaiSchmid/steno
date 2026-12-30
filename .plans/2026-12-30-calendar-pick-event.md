@@ -1,0 +1,54 @@
+# Calendar: name a recording after the right event
+
+## Problem
+
+`pick_event` (`crates/steno-core/src/model/calendar.rs`) took the most
+recently started event still under way, and looked 15 minutes ahead only when
+nothing was. Two wrong titles from real use:
+
+1. A call at 13:30 took the title of an 08:00–16:00 block in a personal
+   calendar: no one else invited, no video link.
+2. A call starting at 13:30 took the previous meeting's title (13:00–13:30):
+   the recording started 32 seconds before the hour, while the earlier
+   meeting was still under way.
+
+## Decision
+
+`pick_event` considers only events that can be a call
+(`CalendarEvent::can_be_a_call`): someone besides the calendar's owner is
+invited, or the event has a video link; and the event lasts at most three
+hours (`LONGEST_CALL`). Then:
+
+- An event under way that ends within five minutes (`HANDOVER`) gives way when
+  another call-like event, not itself ending within five minutes, starts within
+  five minutes of the recording's start (before or after). The recording is
+  the next meeting starting early.
+- Events under way still win over events ahead; the 15-minute look-ahead
+  stays.
+- Within each group (under way, ahead) an event with a video link comes
+  first, then the latest start (under way) or the soonest (ahead), then the
+  smaller id.
+
+An event without attendees or a link is dropped even when short: recordings
+start on a detected call, and a personal block is the wrong title more often
+than an in-person meeting nobody was invited to is the right one.
+
+## Changes
+
+- `steno-core`: `CalendarEvent.has_video_link`, `can_be_a_call`,
+  `LONGEST_CALL`, `HANDOVER`, the new `pick_event`.
+- `steno-macos`: `Event` also reads `URL`, `location` and `notes`.
+- `steno-services`: `mentions_video_link` matches the common video services'
+  hosts (Zoom, Meet, Teams, Webex, Whereby, Jitsi, FaceTime, GoTo) in those
+  three fields; only the boolean leaves the calendar module. The text is never
+  logged or stored.
+- Swift: `Sources/StenoCore/Model/Calendar.swift` has the old rule, but no
+  release builds the Swift app any more (`desktop-release.yml` ships the Tauri
+  shell), so it stays unchanged.
+
+## Tests
+
+`cargo test -p steno-core calendar`: the two cases above with synthetic
+events, a single meeting, back to back meetings at several distances from the
+change, a day-long event, the three-hour edge, the video-link preference; each
+row also with the events reversed. `steno-services` tests the link matcher.

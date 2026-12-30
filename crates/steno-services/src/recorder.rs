@@ -5309,6 +5309,7 @@ mod tests {
                     is_current_user: true,
                 },
             ],
+            has_video_link: false,
         }
     }
 

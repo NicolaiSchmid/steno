@@ -82,6 +82,10 @@ impl Calendar for EventKitCalendar {
                         )
                     })
                     .collect();
+                let has_video_link = [&event.url, &event.location, &event.notes]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| mentions_video_link(text));
                 timed_event(
                     event.id,
                     event.title,
@@ -89,6 +93,7 @@ impl Calendar for EventKitCalendar {
                     event.end.and_then(from_seconds),
                     event.is_all_day,
                     attendees,
+                    has_video_link,
                 )
             })
             .collect();
@@ -173,6 +178,29 @@ fn is_line_break(c: char) -> bool {
     )
 }
 
+/// The hosts of the video call services whose links calendars carry.
+const VIDEO_HOSTS: [&str; 11] = [
+    "zoom.us/",
+    "zoom.com/",
+    "meet.google.com/",
+    "teams.microsoft.com/",
+    "teams.live.com/",
+    "webex.com/",
+    "whereby.com/",
+    "meet.jit.si/",
+    "facetime.apple.com/",
+    "gotomeeting.com/",
+    "meet.goto.com/",
+];
+
+/// Whether `text`, an event's link, location or notes, holds a link to a
+/// video call.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mentions_video_link(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    VIDEO_HOSTS.iter().any(|host| text.contains(host))
+}
+
 /// The event Steno keeps of an `EventKit` event: a timed event with an
 /// identifier, a start and an end; a missing title is empty.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -183,6 +211,7 @@ pub(crate) fn timed_event(
     end: Option<DateTime<Utc>>,
     is_all_day: bool,
     attendees: Vec<CalendarAttendee>,
+    has_video_link: bool,
 ) -> Option<CalendarEvent> {
     if is_all_day {
         return None;
@@ -193,6 +222,7 @@ pub(crate) fn timed_event(
         start: start?,
         end: end?,
         attendees,
+        has_video_link,
     })
 }
 
@@ -438,6 +468,7 @@ mod tests {
             start: now() + TimeDelta::seconds(start),
             end: now() + TimeDelta::seconds(end),
             attendees: Vec::new(),
+            has_video_link: true,
         }
     }
 
@@ -507,15 +538,46 @@ mod tests {
         let start = Some(now());
         let end = Some(now() + TimeDelta::hours(1));
         let id = || Some("event".to_owned());
-        let kept = timed_event(id(), None, start, end, false, Vec::new()).unwrap();
+        let kept = timed_event(id(), None, start, end, false, Vec::new(), false).unwrap();
         assert_eq!(kept.title, "", "a missing title is empty");
-        assert_eq!(timed_event(id(), None, start, end, true, Vec::new()), None);
-        assert_eq!(timed_event(None, None, start, end, false, Vec::new()), None);
-        assert_eq!(timed_event(id(), None, None, end, false, Vec::new()), None);
         assert_eq!(
-            timed_event(id(), None, start, None, false, Vec::new()),
+            timed_event(id(), None, start, end, true, Vec::new(), false),
             None
         );
+        assert_eq!(
+            timed_event(None, None, start, end, false, Vec::new(), false),
+            None
+        );
+        assert_eq!(
+            timed_event(id(), None, None, end, false, Vec::new(), false),
+            None
+        );
+        assert_eq!(
+            timed_event(id(), None, start, None, false, Vec::new(), false),
+            None
+        );
+    }
+
+    /// Links of the common video services count, in any case, wherever in
+    /// the text they sit; other links do not.
+    #[test]
+    fn video_links_are_recognised() {
+        for text in [
+            "https://us02web.zoom.us/j/123",
+            "Join: https://meet.google.com/abc-defg-hij",
+            "Microsoft Teams Meeting\nhttps://teams.microsoft.com/l/meetup-join/x",
+            "HTTPS://Example.Webex.com/meet/someone",
+        ] {
+            assert!(mentions_video_link(text), "{text}");
+        }
+        for text in [
+            "Room 4.12",
+            "https://example.com/agenda",
+            "zoom.usage notes",
+            "",
+        ] {
+            assert!(!mentions_video_link(text), "{text}");
+        }
     }
 
     /// The local day runs from midnight to midnight in the zone, so an
