@@ -55,7 +55,7 @@ impl LaneHealth {
     pub const WINDOW: Duration = Duration::from_millis(BLOCKS as u64 * BLOCK as u64 * 30);
     /// An analysis under this RMS (-55 dBFS) is quiet and never counts: a far
     /// end that says nothing, or a call app's comfort noise.
-    pub const FLOOR_RMS: f32 = 0.001_78;
+    pub const FLOOR_RMS: f32 = 0.001_778_279_4;
     /// A loud analysis flatter than this is noise. Measured at 48 kHz over
     /// real calls (`.plans/2026-12-30-system-lane-health.md`): the median
     /// of a healthy far end's loud analyses is 0.002 to 0.004, the broken

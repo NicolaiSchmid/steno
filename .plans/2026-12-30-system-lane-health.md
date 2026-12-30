@@ -47,7 +47,8 @@ passes loud noise as speech.
    window after the restart, it sends `CaptureNotice::SystemLaneNoisy`
    once. The recorder shows that as a non-blocking warning in the status
    (`RecorderStatus.warning`, a string the bridge already carries, so no
-   bridge or fixture change), until the user dismisses it. The check runs
+   bridge or fixture change), until the user dismisses it or the
+   recording stops. The check runs
    over watched backends: macOS, Linux, and Windows when the microphone
    drives the capture.
 
@@ -150,6 +151,6 @@ incident lane by one word). Short answers ("ja", "okay", "genau",
   then warning over the synthetic backend (white noise on its system lane,
   `SyntheticLane::noise`). A 1 kHz tone causes no restart. The processing
   thread's no-allocation test covers the check.
-- `steno-services`: the warning stays until dismissed.
+- `steno-services`: the warning stays until dismissed or the recording stops.
 - Not run: the live macOS tap (restart, re-negotiation, the UI warning),
   the ONNX engine, and the FLEURS WER gate.
