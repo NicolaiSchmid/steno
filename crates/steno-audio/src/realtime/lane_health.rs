@@ -68,8 +68,8 @@ impl LaneHealth {
         }
     }
 
-    /// Follows one more frame of the lane; returns [`Self::is_noisy`]. No
-    /// allocation, no lock.
+    /// Follows one more frame of the lane; returns whether nearly all of the
+    /// last [`Self::WINDOW`] was loud and flat. No allocation, no lock.
     #[inline]
     pub fn push(&mut self, frame: &[f32]) -> bool {
         let mut rest = frame;
@@ -82,12 +82,6 @@ impl LaneHealth {
                 self.analysed();
             }
         }
-        self.noisy
-    }
-
-    /// Whether nearly all of the last [`Self::WINDOW`] was loud and flat.
-    #[must_use]
-    pub fn is_noisy(&self) -> bool {
         self.noisy
     }
 
@@ -161,7 +155,7 @@ mod tests {
             .as_chunks::<FRAME_SIZE>()
             .0
             .iter()
-            .fold(health.is_noisy(), |_, frame| health.push(frame))
+            .fold(false, |_, frame| health.push(frame))
     }
 
     /// Whether a fresh lane is noisy after `samples`.

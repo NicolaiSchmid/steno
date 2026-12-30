@@ -2,8 +2,9 @@
 //! → Recording → Stopping → Idle`, or `Failed` with the partial recording.
 //! A device change or a stall rebuilds the backend while the recording goes
 //! on, filling the gap with silence; so does a system lane that sounds like
-//! broadband noise, once ([`NoiseResponse`]). One mutex guards the state; no thread
-//! is joined while it is held, bar the PipeWire thread of a failed start.
+//! broadband noise, once ([`NoiseResponse`]). One mutex guards the state; no
+//! thread is joined while it is held, bar the PipeWire thread of a failed
+//! start.
 
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
@@ -1261,24 +1262,28 @@ impl Core {
                 }
                 // A system lane that sounds like noise is restarted once,
                 // then warned about once.
-                let noisy = reason.is_none()
+                let mut warn = false;
+                if reason.is_none()
                     && active
                         .processing
                         .as_ref()
-                        .is_some_and(ProcessingThread::system_lane_noisy);
-                let mut warn = false;
-                match noisy.then(|| active.noise.noisy()).flatten() {
-                    Some(NoiseAction::Restart) => {
-                        tracing::warn!(
-                            "the system audio sounds like noise; restarting the capture"
-                        );
-                        reason = Some(DeviceChangeReason::SystemLaneNoise);
+                        .is_some_and(ProcessingThread::system_lane_noisy)
+                {
+                    match active.noise.noisy() {
+                        Some(NoiseAction::Restart) => {
+                            tracing::warn!(
+                                "the system audio sounds like noise; restarting the capture"
+                            );
+                            reason = Some(DeviceChangeReason::SystemLaneNoise);
+                        }
+                        Some(NoiseAction::Warn) => {
+                            tracing::warn!(
+                                "the system audio still sounds like noise after a restart"
+                            );
+                            warn = true;
+                        }
+                        None => {}
                     }
-                    Some(NoiseAction::Warn) => {
-                        tracing::warn!("the system audio still sounds like noise after a restart");
-                        warn = true;
-                    }
-                    None => {}
                 }
                 let replaced = watched.recheck.is_some();
                 if reason.is_none() && delivered && replaced {

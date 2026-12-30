@@ -1,8 +1,9 @@
 //! Drains the sink's rings in 10 ms frames on a dedicated thread: rate
 //! conversion to [`SAMPLE_RATE`] when the device differs, echo cancellation
 //! on the mic lane with the system lane as far end, metering, the system
-//! lane's health check ([`LaneHealth`]), and the hand-off to the writer through [`FrameRelay`]. The loop allocates
-//! nothing, takes no locks and never blocks on the writer.
+//! lane's health check ([`LaneHealth`]), and the hand-off to the writer
+//! through [`FrameRelay`]. The loop allocates nothing, takes no locks and
+//! never blocks on the writer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -90,7 +91,7 @@ struct Shared {
     levels: Arc<LevelSlot>,
     frames_processed: AtomicUsize,
     system_peak_bits: AtomicU32,
-    /// [`LaneHealth::is_noisy`] after the latest frame.
+    /// What [`LaneHealth::push`] returned for the latest frame.
     system_noisy: AtomicBool,
     stop_requested: AtomicBool,
 }
