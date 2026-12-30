@@ -1,8 +1,9 @@
 //! Drains the sink's rings in 10 ms frames on a dedicated thread: rate
 //! conversion to [`SAMPLE_RATE`] when the device differs, echo cancellation
-//! on the mic lane with the system lane as far end, metering, and the
-//! hand-off to the writer through [`FrameRelay`]. The loop allocates
-//! nothing, takes no locks and never blocks on the writer.
+//! on the mic lane with the system lane as far end, metering, the system
+//! lane's health check ([`LaneHealth`]), and the hand-off to the writer
+//! through [`FrameRelay`]. The loop allocates nothing, takes no locks and
+//! never blocks on the writer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 use steno_core::{AudioLane, EchoCanceller};
 
+use super::lane_health::LaneHealth;
 use super::level_meter::{LevelMeter, LevelSlot};
 use super::rate_converter::RateConverter;
 use super::relay::FrameRelay;
@@ -70,6 +72,8 @@ struct Worker {
     aec: Option<Box<dyn EchoCanceller>>,
     meters: Vec<LevelMeter>,
     frames_since_publish: usize,
+    /// Follows the system lane; `None` without one.
+    health: Option<LaneHealth>,
     shared: Arc<Shared>,
 }
 
@@ -87,6 +91,8 @@ struct Shared {
     levels: Arc<LevelSlot>,
     frames_processed: AtomicUsize,
     system_peak_bits: AtomicU32,
+    /// What [`LaneHealth::push`] returned for the latest frame.
+    system_noisy: AtomicBool,
     stop_requested: AtomicBool,
 }
 
@@ -179,6 +185,10 @@ impl Worker {
                     .system_peak_bits
                     .store(peak.to_bits(), Ordering::Relaxed);
             }
+        }
+        if let (Some(health), Some(system)) = (self.health.as_mut(), self.system_index) {
+            let noisy = health.push(&self.lane_buffers[system][..frame_size]);
+            self.shared.system_noisy.store(noisy, Ordering::Relaxed);
         }
         self.frames_since_publish += 1;
         if self.frames_since_publish >= self.frames_per_level {
@@ -287,6 +297,7 @@ impl ProcessingThread {
             levels: levels.unwrap_or_else(|| Arc::new(LevelSlot::new(system_index.is_some()))),
             frames_processed: AtomicUsize::new(0),
             system_peak_bits: AtomicU32::new(0),
+            system_noisy: AtomicBool::new(false),
             stop_requested: AtomicBool::new(false),
         });
         let conversion = (configuration.device_rate != SAMPLE_RATE).then(|| {
@@ -330,6 +341,7 @@ impl ProcessingThread {
                 .map(|_| LevelMeter::new())
                 .collect(),
             frames_since_publish: 0,
+            health: system_index.map(|_| LaneHealth::new()),
             shared: Arc::clone(&shared),
         };
         Self {
@@ -356,6 +368,13 @@ impl ProcessingThread {
     #[must_use]
     pub fn system_peak(&self) -> f32 {
         self.shared.system_peak()
+    }
+
+    /// Whether the system lane has sounded like broadband noise for the
+    /// last [`LaneHealth::WINDOW`]; `false` without a system lane.
+    #[must_use]
+    pub fn system_lane_noisy(&self) -> bool {
+        self.shared.system_noisy.load(Ordering::Relaxed)
     }
 
     /// Spawns the thread; a second call does nothing.

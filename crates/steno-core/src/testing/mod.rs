@@ -47,6 +47,7 @@ mod fake_speech;
 mod in_memory_secret_store;
 mod in_memory_speaker_memory;
 pub mod sample_data;
+pub mod signals;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

@@ -12,6 +12,7 @@ pub mod paths;
 pub mod platform;
 pub mod protocols;
 pub mod recording_layout;
+pub mod signal;
 pub mod store;
 pub mod string_enum;
 pub mod summary;
