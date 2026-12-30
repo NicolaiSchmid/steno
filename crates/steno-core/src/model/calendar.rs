@@ -317,18 +317,25 @@ mod tests {
     #[test]
     fn a_meeting_ending_hands_over_to_the_next() {
         let default = CALENDAR_LOOKAHEAD;
+        let rows: Vec<Row> = vec![(
+            // 32 s before the hour: the 13:00-13:30 meeting still runs,
+            // the 13:30 call is the one starting.
+            "a meeting ending as the next begins hands over",
+            vec![
+                event("previous", -(29 * MINUTE + 28), 32),
+                event("next", 32, 30 * MINUTE + 32),
+            ],
+            default,
+            Some("next"),
+        )];
+        check(rows);
+    }
+
+    /// Back to back meetings, at several distances from the change.
+    #[test]
+    fn back_to_back_meetings() {
+        let default = CALENDAR_LOOKAHEAD;
         let rows: Vec<Row> = vec![
-            (
-                // 32 s before the hour: the 13:00-13:30 meeting still runs,
-                // the 13:30 call is the one starting.
-                "a meeting ending as the next begins hands over",
-                vec![
-                    event("previous", -(29 * MINUTE + 28), 32),
-                    event("next", 32, 30 * MINUTE + 32),
-                ],
-                default,
-                Some("next"),
-            ),
             (
                 "back to back, a minute into the second",
                 vec![
@@ -392,6 +399,25 @@ mod tests {
                 ],
                 default,
                 Some("long"),
+            ),
+            (
+                "a short meeting ending does not hand over to itself",
+                vec![
+                    event("short", -4 * MINUTE, MINUTE),
+                    event("next", MINUTE, 31 * MINUTE),
+                ],
+                default,
+                Some("next"),
+            ),
+            (
+                "of two starting around the change, the earlier",
+                vec![
+                    event("previous", -28 * MINUTE, 2 * MINUTE),
+                    event("early", -2 * MINUTE, 28 * MINUTE),
+                    event("late", 3 * MINUTE, 33 * MINUTE),
+                ],
+                default,
+                Some("early"),
             ),
             (
                 "a block with nobody invited does not take over",
