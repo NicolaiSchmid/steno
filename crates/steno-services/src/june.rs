@@ -95,7 +95,6 @@ pub fn retention_owed(store: &Store, meeting_id: Uuid) -> bool {
 /// The host's [`June`] over [`JuneSync`].
 pub struct HostJune {
     pub sync: Arc<JuneSync>,
-    pub store: Arc<Store>,
     pub opener: Arc<dyn Opener>,
 }
 

@@ -87,7 +87,7 @@ const SETTINGS_STATES: readonly State[] = [
 		"section=export&scenario=june-awaiting-sync",
 		"june-sync-question",
 	],
-	["june-signed-in", "section=export&scenario=june-signed-in", "june-voices"],
+	["june-signed-in", "section=export&scenario=june-signed-in", "june-account"],
 ];
 
 const ONBOARDING_SIZE: Size = { width: 560, height: 620 };
