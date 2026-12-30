@@ -50,8 +50,10 @@ format the capture ran in, or how the recording ended.
 
 Stated in the module doc of `logs.rs`: lines carry ids, durations, counts,
 levels, formats, device and app names and error kinds; never transcript
-text, a meeting or event title, an attendee's name or email, audio, a file
-path or a secret. The file stays on the computer; no new network path.
+text, a meeting or event title, an attendee's name or email, audio or a
+secret. Existing warnings about local files name the file's path, which
+holds the account's user name; that was already on stderr. The file stays
+on the computer; no new network path.
 
 ## Tests
 

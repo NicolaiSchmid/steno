@@ -10,9 +10,11 @@
 //! **Privacy.** A line at any level kept by default carries ids, stages,
 //! counts, durations, levels, formats, device and app names, and errors
 //! only, never transcript text, a meeting or event title, an attendee's
-//! name or email, audio, a file path or a secret; an error that may hold
-//! one goes to `debug`, which no default filter keeps. The file stays on
-//! the computer.
+//! name or email, audio or a secret; an error that may hold one goes to
+//! `debug`, which no default filter keeps. Warnings about local files (a
+//! settings file that did not parse, a folder that could not be written)
+//! name the file's path, which holds the account's user name. The file
+//! stays on the computer.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
