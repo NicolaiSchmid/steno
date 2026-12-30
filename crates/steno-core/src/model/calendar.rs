@@ -50,11 +50,11 @@ pub const LONGEST_CALL: TimeDelta = TimeDelta::hours(3);
 pub const HANDOVER: TimeDelta = TimeDelta::minutes(5);
 
 /// The event a recording starting at `now` most likely belongs to, among the
-/// events that [can be a call](CalendarEvent::can_be_a_call): the most
-/// recently started event under way, otherwise the soonest one starting
-/// within `lookahead`. An event under way that ends within [`HANDOVER`] gives
-/// way when another one starts within [`HANDOVER`] of `now`: the recording is
-/// the next meeting starting early. Within each of the two groups an event
+/// events that [can be a call](CalendarEvent::can_be_a_call). When an event
+/// under way ends within [`HANDOVER`] and another starts within [`HANDOVER`]
+/// of `now`, before or after, the recording is the starting one: the soonest
+/// to start of those. Otherwise the most recently started event under way,
+/// else the soonest one starting within `lookahead`. In each group an event
 /// with a video link comes first. Ties go to the smaller `id`, so the order
 /// of `events` never matters.
 #[must_use]
@@ -65,27 +65,36 @@ pub fn pick_event(
 ) -> Option<&CalendarEvent> {
     let calls = || events.iter().filter(|event| event.can_be_a_call());
     let ends_soon = |event: &CalendarEvent| event.end - now <= HANDOVER;
-    let next_one_starts =
-        calls().any(|event| (event.start - now).abs() <= HANDOVER && !ends_soon(event));
-    let under_way = calls()
-        .filter(|event| event.start <= now && now < event.end)
-        .filter(|event| !(next_one_starts && ends_soon(event)))
-        .max_by(|a, b| {
-            a.has_video_link
-                .cmp(&b.has_video_link)
-                .then_with(|| a.start.cmp(&b.start))
-                .then_with(|| b.id.cmp(&a.id))
-        });
-    under_way.or_else(|| {
-        calls()
-            .filter(|event| event.start > now && event.start - now <= lookahead)
-            .min_by(|a, b| {
-                b.has_video_link
-                    .cmp(&a.has_video_link)
+    let under_way = |event: &&CalendarEvent| event.start <= now && now < event.end;
+    let soonest = |a: &&CalendarEvent, b: &&CalendarEvent| {
+        b.has_video_link
+            .cmp(&a.has_video_link)
+            .then_with(|| a.start.cmp(&b.start))
+            .then_with(|| a.id.cmp(&b.id))
+    };
+    let handover = calls()
+        .filter(under_way)
+        .any(ends_soon)
+        .then(|| {
+            calls()
+                .filter(|event| (event.start - now).abs() <= HANDOVER && !ends_soon(event))
+                .min_by(soonest)
+        })
+        .flatten();
+    handover
+        .or_else(|| {
+            calls().filter(under_way).max_by(|a, b| {
+                a.has_video_link
+                    .cmp(&b.has_video_link)
                     .then_with(|| a.start.cmp(&b.start))
-                    .then_with(|| a.id.cmp(&b.id))
+                    .then_with(|| b.id.cmp(&a.id))
             })
-    })
+        })
+        .or_else(|| {
+            calls()
+                .filter(|event| event.start > now && event.start - now <= lookahead)
+                .min_by(soonest)
+        })
 }
 
 #[cfg(test)]
@@ -304,10 +313,9 @@ mod tests {
         check(rows);
     }
 
-    /// A meeting ending gives way to the next starting; a video link comes
-    /// first.
+    /// A meeting ending gives way to the next starting.
     #[test]
-    fn meetings_hand_over_and_video_links_come_first() {
+    fn a_meeting_ending_hands_over_to_the_next() {
         let default = CALENDAR_LOOKAHEAD;
         let rows: Vec<Row> = vec![
             (
@@ -358,6 +366,34 @@ mod tests {
                 Some("second"),
             ),
             (
+                "a meeting ending five minutes out hands over",
+                vec![
+                    event("first", -25 * MINUTE, 5 * MINUTE),
+                    event("second", 5 * MINUTE, 35 * MINUTE),
+                ],
+                default,
+                Some("second"),
+            ),
+            (
+                "the next one wins over a longer meeting still under way",
+                vec![
+                    event("long", -30 * MINUTE, 90 * MINUTE),
+                    event("previous", -(29 * MINUTE + 28), 32),
+                    event("next", 32, 30 * MINUTE + 32),
+                ],
+                default,
+                Some("next"),
+            ),
+            (
+                "without a meeting ending, one under way beats the next",
+                vec![
+                    event("long", -30 * MINUTE, 90 * MINUTE),
+                    event("next", 2 * MINUTE, 32 * MINUTE),
+                ],
+                default,
+                Some("long"),
+            ),
+            (
                 "a block alone does not take a meeting's end over",
                 vec![
                     event("meeting", -28 * MINUTE, 2 * MINUTE),
@@ -366,6 +402,15 @@ mod tests {
                 default,
                 Some("meeting"),
             ),
+        ];
+        check(rows);
+    }
+
+    /// In each group an event with a video link comes first.
+    #[test]
+    fn a_video_link_comes_first() {
+        let default = CALENDAR_LOOKAHEAD;
+        let rows: Vec<Row> = vec![
             (
                 "under way, a video link wins over a later start",
                 vec![

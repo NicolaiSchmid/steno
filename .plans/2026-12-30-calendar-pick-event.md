@@ -19,13 +19,13 @@ nothing was. Two wrong titles from real use:
 invited, or the event has a video link; and the event lasts at most three
 hours (`LONGEST_CALL`). Then:
 
-- An event under way that ends within five minutes (`HANDOVER`) gives way when
-  another call-like event, not itself ending within five minutes, starts within
-  five minutes of the recording's start (before or after). The recording is
-  the next meeting starting early.
-- Events under way still win over events ahead; the 15-minute look-ahead
-  stays.
-- Within each group (under way, ahead) an event with a video link comes
+- Handover: when an event under way ends within five minutes (`HANDOVER`)
+  and another call-like event, not itself ending within five minutes, starts
+  within five minutes of the recording's start (before or after), the
+  recording is the starting one, even over a longer event still under way.
+- Otherwise events under way win over events ahead; the 15-minute
+  look-ahead stays.
+- Within each group (handover, under way, ahead) an event with a video link comes
   first, then the latest start (under way) or the soonest (ahead), then the
   smaller id.
 
@@ -39,8 +39,9 @@ than an in-person meeting nobody was invited to is the right one.
   `LONGEST_CALL`, `HANDOVER`, the new `pick_event`.
 - `steno-macos`: `Event` also reads `URL`, `location` and `notes`.
 - `steno-services`: `mentions_video_link` matches the common video services'
-  hosts (Zoom, Meet, Teams, Webex, Whereby, Jitsi, FaceTime, GoTo) in those
-  three fields; only the boolean leaves the calendar module. The text is never
+  hosts (Zoom, Meet, Teams, Webex, Whereby, Jitsi, FaceTime, GoTo), not
+  followed by a letter or digit so links wrapped by mail scanners count, in
+  those three fields; only the boolean leaves the calendar module. The text is never
   logged or stored.
 - Swift: `Sources/StenoCore/Model/Calendar.swift` has the old rule, but no
   release builds the Swift app any more (`desktop-release.yml` ships the Tauri

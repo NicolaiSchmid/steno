@@ -179,26 +179,33 @@ fn is_line_break(c: char) -> bool {
 }
 
 /// The hosts of the video call services whose links calendars carry.
-const VIDEO_HOSTS: [&str; 11] = [
-    "zoom.us/",
-    "zoom.com/",
-    "meet.google.com/",
-    "teams.microsoft.com/",
-    "teams.live.com/",
-    "webex.com/",
-    "whereby.com/",
-    "meet.jit.si/",
-    "facetime.apple.com/",
-    "gotomeeting.com/",
-    "meet.goto.com/",
+const VIDEO_HOSTS: [&str; 13] = [
+    "zoom.us",
+    "zoom.com",
+    "zoomgov.com",
+    "meet.google.com",
+    "teams.microsoft.com",
+    "teams.microsoft.us",
+    "teams.live.com",
+    "webex.com",
+    "whereby.com",
+    "meet.jit.si",
+    "facetime.apple.com",
+    "gotomeeting.com",
+    "meet.goto.com",
 ];
 
 /// Whether `text`, an event's link, location or notes, holds a link to a
-/// video call.
+/// video call: one of [`VIDEO_HOSTS`] not followed by a letter or digit, so
+/// a link wrapped by a mail scanner (`%2F` for the slash) still counts.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn mentions_video_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    VIDEO_HOSTS.iter().any(|host| text.contains(host))
+    VIDEO_HOSTS.iter().any(|host| {
+        text.match_indices(host).any(|(at, _)| {
+            !text[at + host.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+        })
+    })
 }
 
 /// The event Steno keeps of an `EventKit` event: a timed event with an
@@ -567,6 +574,8 @@ mod tests {
             "Join: https://meet.google.com/abc-defg-hij",
             "Microsoft Teams Meeting\nhttps://teams.microsoft.com/l/meetup-join/x",
             "HTTPS://Example.Webex.com/meet/someone",
+            "https://safelinks.example/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join",
+            "https://agency.zoomgov.com/j/1",
         ] {
             assert!(mentions_video_link(text), "{text}");
         }
