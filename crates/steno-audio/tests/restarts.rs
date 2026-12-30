@@ -361,10 +361,10 @@ fn master_frames(result: &CaptureResult) -> usize {
         .frame_count()
 }
 
-/// The device's `info` lines before its restarts go quiet: the
-/// recording's start, and the stop and start of the streak's first
-/// restart.
-const LOUD_DEVICE_LINES: usize = 4;
+/// The `info` lines before the restarts go quiet: the device's start, the
+/// session's line for the stream it opened, and the stop and start of the
+/// streak's first restart.
+const LOUD_DEVICE_LINES: usize = 5;
 
 /// Every line the capture logged over a recording that has run `until`
 /// comes about once a minute.

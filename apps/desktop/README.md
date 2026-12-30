@@ -646,6 +646,16 @@ downloads them on first use. `STENO_MODELS_MIRROR` serves them from a copy
 instead. The bundles carry the sidecar beside the shell (see
 Release).
 
+The shell writes its log to stderr from `warn` up (`RUST_LOG` changes
+that) and to `steno.log` in the log folder: `~/Library/Logs/Steno` on the
+Mac, where Console lists it, and `Logs` in the support directory on Linux
+and Windows. The file holds Steno's own lines from `info` up and every
+other crate's from `warn` up, whatever `RUST_LOG` says. At 4 MB it becomes
+`steno.1.log`, the older files move up one number, and the folder keeps
+seven. Its lines carry ids, durations, levels, formats and device and app
+names, never transcript text, meeting titles, attendees or audio
+(`crates/steno-services/src/logs.rs`).
+
 Every build without the `custom-protocol` feature loads `devUrl` (the Vite
 dev server on 5173), whatever the profile; that is Tauri's dev build. Set
 `STENO_SMOKE_SECONDS` to open all three windows and both panels at once

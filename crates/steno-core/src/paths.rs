@@ -86,6 +86,45 @@ impl StenoPaths {
         data.join("Steno")
     }
 
+    /// [`StenoPaths::log_directory`] for the process environment.
+    #[must_use]
+    pub fn default_log_directory() -> PathBuf {
+        Self::log_directory(|name| std::env::var_os(name))
+    }
+
+    /// Where the desktop app's log files go, for the environment `lookup`
+    /// answers:
+    ///
+    /// - macOS: `$HOME/Library/Logs/Steno`, where Console lists it
+    /// - Linux and Windows: the `Logs` folder of
+    ///   [`StenoPaths::support_directory`]
+    ///
+    /// ```
+    /// use steno_core::StenoPaths;
+    ///
+    /// let home = std::env::temp_dir();
+    /// let lookup = |name: &str| {
+    ///     matches!(name, "HOME" | "XDG_DATA_HOME" | "APPDATA").then(|| home.clone().into_os_string())
+    /// };
+    /// let expected = if cfg!(target_os = "macos") {
+    ///     home.join("Library").join("Logs").join("Steno")
+    /// } else {
+    ///     StenoPaths::support_directory(lookup).join("Logs")
+    /// };
+    /// assert_eq!(StenoPaths::log_directory(lookup), expected);
+    /// ```
+    #[must_use]
+    pub fn log_directory(lookup: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+        let support = Self::support_directory(lookup);
+        if cfg!(target_os = "macos") {
+            // `~/Library/Application Support/Steno` → `~/Library/Logs/Steno`.
+            if let Some(library) = support.parent().and_then(Path::parent) {
+                return library.join("Logs").join("Steno");
+            }
+        }
+        support.join("Logs")
+    }
+
     /// [`StenoPaths::cache_directory`] for the process environment.
     #[must_use]
     pub fn default_cache_directory() -> PathBuf {
