@@ -572,7 +572,7 @@ async fn legacy_profile_changes_do_not_touch_local_voices() {
         paths::PUT_PROFILE,
         paths::DELETE_PROFILE,
     ] {
-        assert!(harness.june.calls_to(path).is_empty());
+        assert_eq!(harness.june.calls_to(path).len(), 0, "{path}");
     }
 }
 

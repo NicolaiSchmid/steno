@@ -14,6 +14,7 @@
 //!   recording or processing is retried on the next pass.
 //! - **Deletion here.** The meeting's id is remembered, never sent again,
 //!   and `deleteMeeting` is retried until June confirms.
+//!
 //! Voice profiles stay on this computer, including when a legacy server reports changes.
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
