@@ -24,7 +24,11 @@ hours (`LONGEST_CALL`). Then:
   within five minutes of the recording's start (before or after), the
   recording is the starting one, even over a longer event still under way.
 - Otherwise events under way win over events ahead; the 15-minute
-  look-ahead stays.
+  look-ahead stays. An event in its last minute (`LAST_MINUTE`) no longer
+  counts as under way: replaying the real calendars showed the 13:30 call
+  of case 2 was in no calendar, so the handover alone left the previous
+  meeting's title on it. A recording started in a meeting's last minute
+  gets no title rather than the wrong one.
 - Within each group (handover, under way, ahead) an event with a video link
   comes first, then the earliest start (handover, ahead) or the latest
   (under way), then the smaller id.

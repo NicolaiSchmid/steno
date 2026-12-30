@@ -49,13 +49,19 @@ pub const LONGEST_CALL: TimeDelta = TimeDelta::hours(3);
 /// begin for [`pick_event`] to take the next one.
 pub const HANDOVER: TimeDelta = TimeDelta::minutes(5);
 
+/// An event under way with this little left no longer names a recording on
+/// its own: a call starting in a meeting's last minute is the next one, even
+/// when that one is in no calendar.
+pub const LAST_MINUTE: TimeDelta = TimeDelta::minutes(1);
+
 /// The event a recording starting at `now` most likely belongs to, among the
 /// events that [can be a call](CalendarEvent::can_be_a_call):
 ///
 /// 1. When an event under way ends within [`HANDOVER`], the earliest to
 ///    start of the events starting within [`HANDOVER`] of `now`, before or
 ///    after, that do not end within it themselves: the next meeting begins.
-/// 2. Otherwise the most recently started event under way.
+/// 2. Otherwise the most recently started event under way with more than
+///    [`LAST_MINUTE`] left.
 /// 3. Otherwise the soonest one starting within `lookahead`.
 ///
 /// In each step an event with a video link comes first. Ties go to the
@@ -89,7 +95,12 @@ pub fn pick_event(
         None
     };
     handover
-        .or_else(|| calls().filter(under_way).min_by(latest))
+        .or_else(|| {
+            calls()
+                .filter(under_way)
+                .filter(|event| event.end - now > LAST_MINUTE)
+                .min_by(latest)
+        })
         .or_else(|| {
             calls()
                 .filter(|event| event.start > now && event.start - now <= lookahead)
@@ -317,17 +328,33 @@ mod tests {
     #[test]
     fn a_meeting_ending_hands_over_to_the_next() {
         let default = CALENDAR_LOOKAHEAD;
-        let rows: Vec<Row> = vec![(
-            // 32 s before the hour: the 13:00-13:30 meeting still runs,
-            // the 13:30 call is the one starting.
-            "a meeting ending as the next begins hands over",
-            vec![
-                event("previous", -(29 * MINUTE + 28), 32),
-                event("next", 32, 30 * MINUTE + 32),
-            ],
-            default,
-            Some("next"),
-        )];
+        let rows: Vec<Row> = vec![
+            (
+                // 32 s before the hour: the 13:00-13:30 meeting still runs,
+                // the 13:30 call is the one starting.
+                "a meeting ending as the next begins hands over",
+                vec![
+                    event("previous", -(29 * MINUTE + 28), 32),
+                    event("next", 32, 30 * MINUTE + 32),
+                ],
+                default,
+                Some("next"),
+            ),
+            (
+                // The same, with the 13:30 call in no calendar: no title beats
+                // the previous meeting's.
+                "a meeting in its last minute names no recording",
+                vec![event("previous", -(29 * MINUTE + 28), 32)],
+                default,
+                None,
+            ),
+            (
+                "a meeting with a bit more than a minute left still does",
+                vec![event("previous", -(28 * MINUTE + 59), 61)],
+                default,
+                Some("previous"),
+            ),
+        ];
         check(rows);
     }
 

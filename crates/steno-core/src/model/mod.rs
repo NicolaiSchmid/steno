@@ -28,7 +28,8 @@ pub use audio::{
 };
 pub use audio_buffer::{AudioBuffer16k, AudioDamage};
 pub use calendar::{
-    CALENDAR_LOOKAHEAD, CalendarAttendee, CalendarEvent, HANDOVER, LONGEST_CALL, pick_event,
+    CALENDAR_LOOKAHEAD, CalendarAttendee, CalendarEvent, HANDOVER, LAST_MINUTE, LONGEST_CALL,
+    pick_event,
 };
 pub use delivery::{
     DeliveredFile, Delivery, DeliveryReceipt, DeliveryStatus, DeliveryStatusKind, FileOwnership,
