@@ -131,7 +131,7 @@ fn a_panic_writes_out_the_queued_lines_first() {
 }
 
 /// The file keeps Steno's `info` lines, which stderr leaves out, and a
-/// dependency's only from `warn`.
+/// dependency's only from `warn`, whatever `RUST_LOG` says.
 #[test]
 fn the_log_file_keeps_stenos_info_lines() {
     const ME: &str = "the_log_file_keeps_stenos_info_lines";
@@ -145,7 +145,12 @@ fn the_log_file_keeps_stenos_info_lines() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    let Output { status, stderr, .. } = child(ME).env(FOLDER, folder.path()).output().unwrap();
+    // `RUST_LOG` filters stderr only.
+    let Output { status, stderr, .. } = child(ME)
+        .env(FOLDER, folder.path())
+        .env("RUST_LOG", "off")
+        .output()
+        .unwrap();
     let stderr = String::from_utf8(stderr).unwrap();
     assert!(status.success(), "{status}: {stderr}");
     assert!(!stderr.contains("a steno info line"), "{stderr}");

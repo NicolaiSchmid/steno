@@ -100,11 +100,18 @@ impl StenoPaths {
     ///   [`StenoPaths::support_directory`]
     ///
     /// ```
-    /// let directory = steno_core::StenoPaths::log_directory(|name| {
-    ///     (name == "HOME" || name == "XDG_DATA_HOME" || name == "APPDATA")
-    ///         .then(|| std::env::temp_dir().into_os_string())
-    /// });
-    /// assert!(directory.ends_with("Steno") || directory.ends_with("Logs"));
+    /// use steno_core::StenoPaths;
+    ///
+    /// let home = std::env::temp_dir();
+    /// let lookup = |name: &str| {
+    ///     matches!(name, "HOME" | "XDG_DATA_HOME" | "APPDATA").then(|| home.clone().into_os_string())
+    /// };
+    /// let expected = if cfg!(target_os = "macos") {
+    ///     home.join("Library").join("Logs").join("Steno")
+    /// } else {
+    ///     StenoPaths::support_directory(lookup).join("Logs")
+    /// };
+    /// assert_eq!(StenoPaths::log_directory(lookup), expected);
     /// ```
     #[must_use]
     pub fn log_directory(lookup: impl Fn(&str) -> Option<OsString>) -> PathBuf {

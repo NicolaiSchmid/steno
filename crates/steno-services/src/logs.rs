@@ -170,11 +170,15 @@ impl RotatingFile {
         Ok((file, size))
     }
 
-    /// Shifts every file up one number, dropping the last.
+    /// Shifts every file up one number, dropping the last. A current file
+    /// that cannot move (held open elsewhere on Windows) is emptied
+    /// instead, or every next line would rotate the older ones away.
     fn rotate(&self) {
         let _ = std::fs::remove_file(self.path(KEPT_LOG_FILES - 1));
         for number in (0..KEPT_LOG_FILES - 1).rev() {
-            let _ = std::fs::rename(self.path(number), self.path(number + 1));
+            if std::fs::rename(self.path(number), self.path(number + 1)).is_err() && number == 0 {
+                let _ = File::create(self.path(0));
+            }
         }
     }
 }
