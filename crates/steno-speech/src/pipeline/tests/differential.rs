@@ -791,14 +791,21 @@ impl Hearing {
 
     /// A quiet transcriber under `config` whose fake hears this way and
     /// decodes a window under `min_frames` frames that holds loud sound to
-    /// nothing, with speech in `regions` if given.
+    /// nothing, with speech in `regions` if given. Every span is decoded
+    /// ([`PipelineConfig::decode_voiceless`]): the fake's words are single
+    /// frames of a constant and its loud sound is noise, which the voice
+    /// gate would judge, not the merge this compares.
     fn transcriber(
         self,
         config: &PipelineConfig,
         min_frames: usize,
         regions: Option<&[Range<usize>]>,
     ) -> Transcriber<FrameTokenBackend> {
-        let mut t = quiet_transcriber(config.clone(), min_frames);
+        let config = PipelineConfig {
+            decode_voiceless: true,
+            ..config.clone()
+        };
+        let mut t = quiet_transcriber(config, min_frames);
         t.workers[0].jitter = self.jitter;
         t.workers[0].deaf = self.deaf;
         if let Some(regions) = regions {
