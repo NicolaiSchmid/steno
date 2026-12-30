@@ -26,10 +26,10 @@ const BLOCKS: usize = 20;
 pub struct LaneHealth {
     frame: Analysis,
     samples: usize,
-    /// The current block's analyses, and how many were noise.
+    /// The current block's analyses, and how many were flat.
     analyses: u16,
     flat: u16,
-    /// Noise analyses per block over the window, a ring from `next`.
+    /// Flat analyses per block over the window, a ring from `next`.
     blocks: [u16; BLOCKS],
     next: usize,
     filled: usize,

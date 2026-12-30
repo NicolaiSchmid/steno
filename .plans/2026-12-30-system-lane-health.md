@@ -17,7 +17,7 @@ passes loud noise as speech.
 
 ## Decision
 
-1. **Look for a format bug in the Mac system tap.** In
+1. **No format bug found in the Mac system tap.** In
    `crates/steno-audio/src/capture/live/backend.rs`, the tap's format and
    the aggregate's buffer layout are read once, at `start`. Afterwards the
    capture watches the default devices, whether they are alive, the
@@ -35,8 +35,9 @@ passes loud noise as speech.
    measures pitch periodicity: the highest normalised autocorrelation at a
    period of 2.5 to 15 ms, at 8 kHz, after a high-pass at about 100 Hz. A
    frame counts as *structured* if it is clearly not flat (< 0.05) or
-   clearly periodic (≥ 0.5). Flatness alone is not enough: noise 10 dB
-   under real speech flattens a third of its 5 s windows.
+   clearly periodic (≥ 0.5). Flatness alone is not enough: with white noise
+   10 dB under real speech, a third of 5 s speech windows had fewer than
+   four frames that pass on flatness.
    `realtime::lane_health::LaneHealth` runs on the processing thread, with
    no allocation and no lock. It calls the lane noisy when, over the last
    19.8 s, at least 97 % of the frames were loud (above -50 dBFS) and not
@@ -65,8 +66,8 @@ passes loud noise as speech.
 - `steno-core` `signal`: white and pink noise are flat at 16 and 48 kHz;
   a synthetic vowel is structured, clean and under white or pink noise
   10 dB down; silence and short frames are not structured.
-- `steno-audio` `lane_health`: noise becomes noisy once the window is
-  full and not before. Silence, comfort noise at -60 dBFS, and a voice
+- `steno-audio` `lane_health`: steady noise is judged noisy once the window
+  is full, not before. Silence, comfort noise at -60 dBFS, and a voice
   under noise 10 dB down never do. Speech now and then breaks the window
   up. The restart-then-warn state machine is tested on its own, and
   `tests/session.rs` checks restart then warning over the synthetic
@@ -77,7 +78,7 @@ passes loud noise as speech.
   at -50 dBFS holds one, in silence and over noise. A noise window never
   reaches the decoder. A short answer in noise does.
   `steno-services`: the warning stays until dismissed.
-- Real speech: 71 minutes of FLEURS German (`cat/`) were run through
+- Real speech: 71 minutes of FLEURS German were run through
   `has_voice` off-tree. Clean, not one 1 s window with speech was
   skipped. The 65 skipped 1 s windows were pauses, the loudest frame in
   any of them -43 dBFS. With white or pink noise mixed in 10 dB under the

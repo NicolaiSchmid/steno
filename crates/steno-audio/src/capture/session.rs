@@ -385,7 +385,8 @@ impl CaptureSession {
         Duration::from_secs(1),
     ];
     /// Restarts tried before the recording ends in `DeviceLost`, unless
-    /// the restarts go on until one runs (a stall, the audio service).
+    /// the restarts go on until one runs (a stall, the audio service, a noisy
+    /// system lane).
     pub const RESTART_ATTEMPTS: usize = Self::RESTART_BACKOFF.len() + 1;
     /// The longest wait between restarts past `RESTART_ATTEMPTS`: each wait
     /// is audio lost once the devices are back.
@@ -1537,8 +1538,8 @@ impl Core {
     /// microphone did not run and the stall may be its own). With
     /// `plan.default_first` the default goes first, once. A last restart
     /// that did not run, or any after a stall, an audio service restart or
-    /// a noisy system lane (`plan.until_it_runs`), is not the end: restarts go on until one runs
-    /// or the stop. `Exhausted` when they all failed, `Abandoned` when
+    /// a noisy system lane (`plan.until_it_runs`), is not the end: restarts
+    /// go on until one runs or the stop. `Exhausted` when they all failed, `Abandoned` when
     /// `stop()` cancelled or the recording is gone.
     fn restart_backend(
         &self,

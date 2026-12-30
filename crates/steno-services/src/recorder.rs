@@ -682,8 +682,8 @@ fn missing_audio_note(missing: f64, stalled: Option<&str>) -> Option<String> {
 }
 
 /// The warning while the call side sounds like noise after a restart.
-const NOISY_SYSTEM_WARNING: &str = "The call audio sounds like static, not voices. Steno \
-     restarted it once; if the call sounds fine to you, stop and start the recording.";
+const NOISY_SYSTEM_WARNING: &str = "The call audio sounds like static, not voices, even \
+     after Steno reconnected to it. If the call sounds fine to you, stop and start the recording.";
 
 /// The warning while the recording is on the fallback `input`.
 fn fallback_warning(input: &str) -> String {
