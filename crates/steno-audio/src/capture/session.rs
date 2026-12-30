@@ -1,7 +1,8 @@
 //! The recording state machine over a [`CaptureBackend`]: `Idle → Starting
 //! → Recording → Stopping → Idle`, or `Failed` with the partial recording.
 //! A device change or a stall rebuilds the backend while the recording goes
-//! on, filling the gap with silence. One mutex guards the state; no thread
+//! on, filling the gap with silence; so does a system lane that sounds like
+//! broadband noise, once ([`NoiseResponse`]). One mutex guards the state; no thread
 //! is joined while it is held, bar the PipeWire thread of a failed start.
 
 use std::collections::BTreeMap;
@@ -30,7 +31,8 @@ use crate::aec::SpeexEchoCanceller;
 use crate::clock::{Cancel, Clock, SystemClock};
 use crate::playback::{Playback, RecordingHold};
 use crate::realtime::{
-    FrameRelay, LaneFrameSink, LevelSlot, ProcessingConfiguration, ProcessingThread, RateConverter,
+    FrameRelay, LaneFrameSink, LevelSlot, NoiseAction, NoiseResponse, ProcessingConfiguration,
+    ProcessingThread, RateConverter,
 };
 use crate::writer::{RecordingWriter, RecordingWriting, WriterThread};
 use crate::{FRAME_SIZE, FRAMES_PER_SECOND, SAMPLE_RATE};
@@ -130,6 +132,8 @@ struct Active {
     /// `backend.stop()`.
     _recording_hold: Option<RecordingHold>,
     streak: Streak,
+    /// What a noisy system lane got so far in this recording.
+    noise: NoiseResponse,
 }
 
 /// The restarts of a rebuild, and of the rebuilds after it while the
@@ -944,6 +948,7 @@ impl Core {
             watch,
             _recording_hold: hold.take(),
             streak: Streak::default(),
+            noise: NoiseResponse::default(),
         });
         self.set_state(
             &mut inner,
@@ -1254,6 +1259,27 @@ impl Core {
                 } else if now.saturating_sub(progress.at) > CaptureSession::STALL_TIMEOUT {
                     reason = Some(DeviceChangeReason::DeliveryStalled);
                 }
+                // A system lane that sounds like noise is restarted once,
+                // then warned about once.
+                let noisy = reason.is_none()
+                    && active
+                        .processing
+                        .as_ref()
+                        .is_some_and(ProcessingThread::system_lane_noisy);
+                let mut warn = false;
+                match noisy.then(|| active.noise.noisy()).flatten() {
+                    Some(NoiseAction::Restart) => {
+                        tracing::warn!(
+                            "the system audio sounds like noise; restarting the capture"
+                        );
+                        reason = Some(DeviceChangeReason::SystemLaneNoise);
+                    }
+                    Some(NoiseAction::Warn) => {
+                        tracing::warn!("the system audio still sounds like noise after a restart");
+                        warn = true;
+                    }
+                    None => {}
+                }
                 let replaced = watched.recheck.is_some();
                 if reason.is_none() && delivered && replaced {
                     reason = Some(DeviceChangeReason::ChosenInputRecheck);
@@ -1270,6 +1296,9 @@ impl Core {
                 let report = reason.map(|reason| (Arc::clone(&active.sink), reason));
                 if delivering {
                     Self::emit(&mut inner, CaptureNotice::Delivering);
+                }
+                if warn {
+                    Self::emit(&mut inner, CaptureNotice::SystemLaneNoisy);
                 }
                 (report, ask)
             };

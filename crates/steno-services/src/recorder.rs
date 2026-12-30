@@ -477,8 +477,10 @@ impl Fallback {
     }
 }
 
-/// A device that stopped delivering in a recording.
+/// A device that stopped delivering in a recording, and a system lane that
+/// sounds like noise. Each flag follows notices of its own.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 struct Outage {
     /// The microphone whose stall the latest rebuild followed, when its
     /// clock drives the capture ([`microphone_is_the_master`]); `None`
@@ -497,6 +499,9 @@ struct Outage {
     /// A `StillRestarting` came and no `Delivering` since, so a resume does
     /// not end the recovery. A dismissal leaves it.
     restarting: bool,
+    /// `SystemLaneNoisy` came: the call side sounds like noise even after
+    /// the session restarted the capture. Cleared once dismissed.
+    noisy_system: bool,
 }
 
 impl Outage {
@@ -521,6 +526,10 @@ impl Outage {
                 self.restarting = false;
                 std::mem::take(&mut self.recovering)
             }
+            CaptureNotice::SystemLaneNoisy => {
+                self.noisy_system = true;
+                false
+            }
         }
     }
 
@@ -528,6 +537,7 @@ impl Outage {
     /// go on once more; the recovery stands.
     fn dismiss(&mut self) {
         self.still_trying = false;
+        self.noisy_system = false;
     }
 }
 
@@ -670,6 +680,10 @@ fn missing_audio_note(missing: f64, stalled: Option<&str>) -> Option<String> {
         None => format!("{missing}."),
     })
 }
+
+/// The warning while the call side sounds like noise after a restart.
+const NOISY_SYSTEM_WARNING: &str = "The call audio sounds like static, not voices. Steno \
+     restarted it once; if the call sounds fine to you, stop and start the recording.";
 
 /// The warning while the recording is on the fallback `input`.
 fn fallback_warning(input: &str) -> String {
@@ -1826,17 +1840,20 @@ impl Recorder for CaptureRecorder {
                 .current
                 .as_deref()
                 .map(fallback_warning);
-            let no_audio = {
+            let (no_audio, noisy) = {
                 let outage = active
                     .outage
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                outage
-                    .still_trying
-                    .then(|| no_audio_warning(outage.stalled.as_deref()))
+                (
+                    outage
+                        .still_trying
+                        .then(|| no_audio_warning(outage.stalled.as_deref())),
+                    outage.noisy_system.then(|| NOISY_SYSTEM_WARNING.to_owned()),
+                )
             };
             // Every warning that applies, the disk's first.
-            status.warning = [active.disk_warning.shown(), no_audio, fallback]
+            status.warning = [active.disk_warning.shown(), no_audio, noisy, fallback]
                 .into_iter()
                 .flatten()
                 .reduce(|warning, next| format!("{warning} {next}"));
@@ -3014,6 +3031,17 @@ mod tests {
         assert!(outage.follow(&resumed), "back at the resume");
         assert!(!outage.recovering);
         assert!(!outage.follow(&resumed), "nothing to end");
+    }
+
+    /// A system lane still noisy after its restart warns until dismissed,
+    /// and touches no recovery.
+    #[test]
+    fn a_noisy_system_lane_warns_until_dismissed() {
+        let mut outage = Outage::default();
+        assert!(!outage.follow(&CaptureNotice::SystemLaneNoisy));
+        assert!(outage.noisy_system && !outage.recovering);
+        outage.dismiss();
+        assert!(!outage.noisy_system);
     }
 
     /// Restarts past the attempts recover only once audio is back
