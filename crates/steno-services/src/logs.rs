@@ -8,11 +8,11 @@
 //! [`LOG_FILE_BYTES`] each, [`KEPT_LOG_FILES`] of them.
 //!
 //! **Privacy.** A line at any level kept by default carries ids, stages,
-//! counts, durations, levels, formats, device and app names, and error
-//! kinds only. Never transcript text, a meeting or event title, an
-//! attendee's name or email, audio, a file path or a secret; full errors
-//! go to `debug`, which no default filter keeps. The file stays on the
-//! computer.
+//! counts, durations, levels, formats, device and app names, and errors
+//! only, never transcript text, a meeting or event title, an attendee's
+//! name or email, audio, a file path or a secret; an error that may hold
+//! one goes to `debug`, which no default filter keeps. The file stays on
+//! the computer.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -33,13 +33,13 @@ pub const LOG_FILTER: &str = "warn,convex=off";
 
 /// The log file's filter, whatever `RUST_LOG` says: Steno's crates (every
 /// target starting `steno`) from `info`, the rest as [`LOG_FILTER`].
-pub const LOG_FILE_FILTER: &str = "warn,steno=info,convex=off";
+const LOG_FILE_FILTER: &str = "warn,steno=info,convex=off";
 
 /// The size a log file grows to before the next line starts a new one.
-pub const LOG_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const LOG_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How many log files the folder keeps, the current one included.
-pub const KEPT_LOG_FILES: usize = 7;
+const KEPT_LOG_FILES: usize = 7;
 
 /// The lines the queue holds before it drops new ones: a few seconds of
 /// `RUST_LOG=debug` at its busiest.
@@ -72,7 +72,7 @@ pub fn log_to_stderr(default_filter: &str) {
 }
 
 /// [`log_to_stderr`], and the log file in `folder` (created when missing)
-/// under [`LOG_FILE_FILTER`]. A folder that cannot be written loses the
+/// with Steno's lines from `info` up. A folder that cannot be written loses the
 /// file's lines, not stderr's.
 ///
 /// ```no_run

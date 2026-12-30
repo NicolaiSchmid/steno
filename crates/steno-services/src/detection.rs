@@ -295,7 +295,7 @@ impl DetectionController {
             let mut state = self.state();
             let enabled = enabled && !state.stopped;
             if state.enabled != enabled {
-                tracing::info!(enabled, "meeting detection turned on or off");
+                tracing::info!(enabled, "the meeting detection was turned on or off");
             }
             state.enabled = enabled;
             if !enabled {
@@ -368,7 +368,7 @@ impl DetectionController {
                         recording = busy,
                         detection = state.enabled,
                         prompt_up = state.prompt.is_some(),
-                        "microphone opened"
+                        "the microphone was opened"
                     );
                     if busy {
                         Some(MicrophoneActivity::Opened { app_name: call_app })
@@ -380,7 +380,7 @@ impl DetectionController {
                     }
                 }
                 MeetingEvent::MicrophoneReleased => {
-                    tracing::info!(recording = busy, "microphone released");
+                    tracing::info!(recording = busy, "the microphone was released");
                     self.close(&mut state);
                     busy.then_some(MicrophoneActivity::Released)
                 }

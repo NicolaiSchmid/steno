@@ -736,7 +736,7 @@ fn follow_the_notices(
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
             };
             while let Ok(notice) = notices.recv() {
-                tracing::info!(?notice, "capture notice");
+                tracing::info!(?notice, "the capture sent a notice");
                 let Some(session) = session.upgrade() else {
                     return;
                 };
@@ -1435,14 +1435,14 @@ impl CaptureRecorder {
                 }
                 Ok(false) => {
                     tracing::debug!(
-                        %meeting_id,
+                        meeting = %meeting_id,
                         "the calendar answered after the recording stopped or was renamed; \
                          its event is dropped"
                     );
                 }
                 Err(error) => {
                     tracing::debug!(
-                        %meeting_id,
+                        meeting = %meeting_id,
                         %error,
                         "the calendar event did not name the recording"
                     );
@@ -1612,7 +1612,7 @@ impl CaptureRecorder {
         tracing::info!(
             meeting = %meeting_id,
             reason = reason.kind().as_str(),
-            seconds = wall.round(),
+            seconds = active.recording_since.elapsed().as_secs(),
             "the recording stops"
         );
         let outcome = match active.session.stop() {
