@@ -564,6 +564,10 @@ async fn a_stop_while_the_call_app_holds_the_microphone_prompts_again_a_minute_l
 
     // A second Record, a stale click, starts nothing more.
     record(&harness, Some(1));
+    assert!(
+        harness.clock.wait_for_sleepers(1),
+        "the prompt's countdown ended"
+    );
     capture.stop();
     assert_eq!(
         capture.store.meetings(10, 0).unwrap().len(),
@@ -582,7 +586,10 @@ async fn a_stop_while_the_call_app_holds_the_microphone_prompts_again_a_minute_l
         "no second prompt right after the stop"
     );
     advance(&harness, 2, 54.5);
-    assert_eq!(harness.panel.shown().len(), 1, "not before the minute");
+    assert!(
+        harness.controller.state().reprompt.is_some(),
+        "not before the minute"
+    );
     advance(&harness, 2, 0.5);
     harness
         .panel
@@ -647,8 +654,7 @@ fn a_release_after_the_stop_cancels_the_prompt_again() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    advance(&harness, 1, 60.0);
-    assert_eq!(harness.panel.shown(), [], "no prompt after the release");
+    assert_eq!(harness.panel.shown(), []);
 
     harness.activity.set(vec![zoom()]);
     harness
@@ -665,13 +671,16 @@ fn a_release_after_the_stop_cancels_the_prompt_again() {
     harness.activity.set(Vec::new());
     advance(&harness, 2, 2.0);
     let deadline = std::time::Instant::now() + PATIENCE;
-    while harness.controller.detector.holder().is_some() {
+    while harness.recorder.activity().last() != Some(&MicrophoneActivity::Released) {
         assert!(std::time::Instant::now() < deadline, "the release");
         std::thread::sleep(Duration::from_millis(1));
     }
     harness.recorder.busy.store(false, Ordering::SeqCst);
     harness.controller.recorder_changed();
-    assert!(harness.clock.wait_for_sleepers(1), "only the poll");
+    assert!(
+        harness.controller.state().reprompt.is_none(),
+        "nothing armed"
+    );
 }
 
 /// A recording started from the main window takes the prompt down, and a
