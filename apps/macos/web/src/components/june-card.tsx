@@ -1,6 +1,5 @@
 import {
 	CircleAlertIcon,
-	CloudIcon,
 	CloudUploadIcon,
 	InfoIcon,
 	TriangleAlertIcon,
@@ -16,7 +15,6 @@ import {
 	FormCard,
 	FormRow,
 	FormValue,
-	Switch,
 } from "@/components/ui";
 import { usePlatform } from "@/lib/platform";
 
@@ -25,11 +23,11 @@ import { usePlatform } from "@/lib/platform";
  * site say too.
  */
 export const JUNE_RECEIVES =
-	"June receives the transcript, summary, speaker names and suggestions, and the voice profiles you consented to. Never audio.";
+	"June receives the transcript, summary, speaker names and suggestions. Audio and voice profiles stay on this computer.";
 
 /** What "Sync with June now" sends, asked once after signing in. */
 export const SYNC_QUESTION =
-	"Steno sends every meeting on this computer to June, then each new one as it finishes. Never audio.";
+	"Steno sends every meeting on this computer to June, then each new one as it finishes. Audio and voice profiles stay on this computer.";
 
 /** "Sending 12 meetings to June…" while a sync counts down, else null. */
 export function sendingLine(left: number): string | null {
@@ -241,58 +239,6 @@ export function JuneAccountCard({ june }: { june: JuneSettingsSnapshot }) {
 				/>
 			) : null}
 			{june.needsSignIn ? <SignInButton disabled={june.signingIn} /> : null}
-		</FormCard>
-	);
-}
-
-/**
- * The consent question per voice profile: a profile goes to June only
- * once the user confirms the statement (their own voice, or the person
- * agreed); turning it off deletes it in June and keeps it here.
- */
-export function JuneVoiceProfilesCard({
-	june,
-}: {
-	june: JuneSettingsSnapshot;
-}) {
-	const client = useBridge();
-	if (!june.signedIn || !june.syncing || june.profiles.length === 0) {
-		return null;
-	}
-	return (
-		<FormCard
-			data-testid="june-voices"
-			footer={`Voice profiles without your confirmation stay on this computer. Statement version ${june.statements.version}.`}
-			title="Voice profiles in June"
-		>
-			{june.profiles.map((profile) => {
-				const statement = profile.isMe
-					? june.statements.own
-					: june.statements.confirmed;
-				return (
-					<FormRow
-						control={
-							<Switch
-								aria-label={`${profile.name}: ${statement}`}
-								checked={profile.consent !== undefined}
-								data-testid={`june-consent-${profile.personID}`}
-								onCheckedChange={(value) =>
-									send(client, "settings.june.setConsent", {
-										personID: profile.personID,
-										...(value
-											? { consent: profile.isMe ? "self" : "confirmed" }
-											: {}),
-									})
-								}
-							/>
-						}
-						description={statement}
-						icon={<CloudIcon aria-hidden="true" />}
-						key={profile.personID}
-						label={profile.isMe ? `${profile.name} (you)` : profile.name}
-					/>
-				);
-			})}
 		</FormCard>
 	);
 }

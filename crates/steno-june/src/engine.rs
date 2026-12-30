@@ -14,26 +14,22 @@
 //!   recording or processing is retried on the next pass.
 //! - **Deletion here.** The meeting's id is remembered, never sent again,
 //!   and `deleteMeeting` is retried until June confirms.
-//! - **Voice profiles.** A person's profile goes up only with a recorded
-//!   consent, again whenever it changes; profiles June has and this
-//!   computer does not, or in a newer revision, come down; a deletion on
-//!   either side removes the voice here and in June, the person's name
-//!   stays.
+//! Voice profiles stay on this computer, including when a legacy server reports changes.
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::StreamExt as _;
-use steno_core::{Delivery, DeliveryStatus, Person};
+use steno_core::{Delivery, DeliveryStatus};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::destination::JuneDestination;
 use crate::local::{DESTINATION_ID, LocalDelete, LocalLibrary};
-use crate::state::{ProfileState, SharedState};
+use crate::state::SharedState;
 use crate::transport::{CallError, DeleteStatus, DeviceInfo, JuneApi};
-use crate::wire::{Change, Changes, Consent, ConsentKind, ItemState, Profile, PutStatus};
+use crate::wire::{Change, Changes, ItemState};
 
 /// What the settings show about the sync.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -334,42 +330,22 @@ impl Link {
         self.poke();
     }
 
-    /// Applies one `changes` answer: June's deletions here, then the
-    /// acknowledgements, then the profiles June has in a newer revision.
+    /// Only meeting changes apply. Older servers may also list voice profiles.
     pub async fn apply_changes(&self, changes: &Changes) -> Result<(), CallError> {
         self.state.update(|state| {
             for change in changes.meetings.iter().filter(is_deleted) {
                 state.deleted_here.remove(&change.id);
                 state.deleted_in_june.insert(change.id);
             }
-            for change in changes.profiles.iter().filter(is_deleted) {
-                state.profiles_deleted_here.remove(&change.id);
-                state.profiles_deleted_in_june.insert(change.id);
-            }
         });
-        self.finish_deletions_in_june().await?;
-        for change in changes
-            .profiles
-            .iter()
-            .filter(|change| change.state == ItemState::Present)
-        {
-            self.pull_profile(change).await?;
-        }
-        Ok(())
+        self.finish_deletions_in_june().await
     }
 
     /// Deletes here what June deleted, then acknowledges what is gone.
     async fn finish_deletions_in_june(&self) -> Result<(), CallError> {
-        let (meetings, profiles) = self.state.read(|state| {
-            (
-                state.deleted_in_june.iter().copied().collect::<Vec<_>>(),
-                state
-                    .profiles_deleted_in_june
-                    .iter()
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )
-        });
+        let meetings = self
+            .state
+            .read(|state| state.deleted_in_june.iter().copied().collect::<Vec<_>>());
         let mut gone = Vec::new();
         for id in meetings {
             let leftovers = self
@@ -414,66 +390,23 @@ impl Link {
                 Err(error) => tracing::warn!("a meeting June deleted could not go: {error}"),
             }
         }
-        let mut voices_gone = Vec::new();
-        for id in profiles {
-            match self.remove_voice(id).await {
-                Ok(()) => voices_gone.push(id),
-                Err(error) => tracing::warn!("a voice June deleted could not go: {error}"),
-            }
-        }
-        if gone.is_empty() && voices_gone.is_empty() {
-            return Ok(());
-        }
-        let api = self.api()?;
-        let (mut meetings, mut voices) = (gone.chunks(ACK_BATCH), voices_gone.chunks(ACK_BATCH));
-        loop {
-            let (meetings, voices) = (meetings.next().unwrap_or(&[]), voices.next().unwrap_or(&[]));
-            if meetings.is_empty() && voices.is_empty() {
-                return Ok(());
-            }
-            api.ack_deletions(meetings, voices).await?;
+        for batch in gone.chunks(ACK_BATCH) {
+            self.api()?.ack_deletions(batch, &[]).await?;
             self.state.update(|state| {
-                for id in meetings {
+                for id in batch {
                     state.deleted_in_june.remove(id);
-                }
-                for id in voices {
-                    state.profiles_deleted_in_june.remove(id);
-                    state.profiles.remove(id);
                 }
             });
         }
-    }
-
-    /// Removes a person's voice here; the person and their name stay, as
-    /// meetings point at them.
-    async fn remove_voice(&self, person_id: Uuid) -> steno_core::protocols::BoundaryResult<()> {
-        let local = self.local.clone();
-        self.shielded(async move {
-            if let Some(mut person) = local.person(person_id).await?
-                && person.embedding.is_some()
-            {
-                person.embedding = None;
-                person.sample_count = 0;
-                local.save_person(person).await?;
-            }
-            Ok(())
-        })
-        .await?
+        Ok(())
     }
 
     /// Sends the deletions made here.
     pub async fn send_deletions(&self) -> Result<(), CallError> {
-        let (meetings, profiles) = self.state.read(|state| {
-            (
-                state.deleted_here.iter().copied().collect::<Vec<_>>(),
-                state
-                    .profiles_deleted_here
-                    .iter()
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )
-        });
-        if meetings.is_empty() && profiles.is_empty() {
+        let meetings = self
+            .state
+            .read(|state| state.deleted_here.iter().copied().collect::<Vec<_>>());
+        if meetings.is_empty() {
             return Ok(());
         }
         let api = self.api()?;
@@ -490,231 +423,8 @@ impl Link {
                 }
             }
         }
-        for id in profiles {
-            // Consent given again since: nothing to delete any more.
-            if !self
-                .state
-                .read(|state| state.profiles_deleted_here.contains(&id))
-            {
-                continue;
-            }
-            match api.delete_profile(id).await? {
-                DeleteStatus::Deleted | DeleteStatus::Unknown => {
-                    let now = (self.now)();
-                    self.state.update(|state| {
-                        state.profiles_deleted_here.remove(&id);
-                        match state.profiles.get_mut(&id) {
-                            // Consent given again while the deletion ran:
-                            // it still holds now, after the deletion, and
-                            // is dated so; June revives the profile for a
-                            // confirmation later than its tombstone.
-                            Some(profile) if profile.consent.is_some() => {
-                                if let Some(consent) = profile.consent.as_mut() {
-                                    consent.confirmed_at = now;
-                                }
-                            }
-                            _ => {
-                                state.profiles.remove(&id);
-                            }
-                        }
-                    });
-                }
-            }
-        }
         Ok(())
     }
-
-    // ─── Voice profiles ────────────────────────────────────────────────
-
-    /// Records (`Some`) or withdraws (`None`) the consent for a person's
-    /// voice profile. A withdrawn consent of a profile June has deletes it
-    /// there; the voice stays on this computer.
-    pub fn set_consent(&self, person_id: Uuid, kind: Option<ConsentKind>) {
-        let now = (self.now)();
-        self.state.update(|state| match kind {
-            Some(kind) => {
-                state.profiles_deleted_here.remove(&person_id);
-                state.profiles.entry(person_id).or_default().consent = Some(Consent {
-                    kind,
-                    statement_version: crate::wire::STATEMENT_VERSION.to_owned(),
-                    confirmed_at: now,
-                });
-            }
-            // Queued whether or not June has it yet: an upload under way
-            // may land after this, and June answers `unknown` otherwise.
-            None => {
-                if state.profiles.remove(&person_id).is_some() {
-                    state.profiles_deleted_here.insert(person_id);
-                }
-            }
-        });
-        self.poke();
-    }
-
-    /// The consent recorded for `person_id`.
-    #[must_use]
-    pub fn consent(&self, person_id: Uuid) -> Option<Consent> {
-        self.state.read(|state| {
-            state
-                .profiles
-                .get(&person_id)
-                .and_then(|profile| profile.consent.clone())
-        })
-    }
-
-    /// Sends every consented profile that changed since June last took it.
-    pub async fn push_profiles(&self) -> Result<(), CallError> {
-        let persons = self.local.persons().await.map_err(local_error)?;
-        let (consents, withdrawn) = self
-            .state
-            .read(|state| (state.profiles.clone(), state.profiles_deleted_here.clone()));
-        let mut due = Vec::new();
-        for person in &persons {
-            let Some(ProfileState {
-                consent: Some(consent),
-                uploaded_hash,
-                ..
-            }) = consents.get(&person.id)
-            else {
-                continue;
-            };
-            if withdrawn.contains(&person.id) {
-                continue;
-            }
-            if let Some(profile) = Profile::of(person, consent) {
-                let hash = profile.content_hash();
-                if uploaded_hash.as_deref() != Some(hash.as_str()) {
-                    due.push((profile, hash));
-                }
-            }
-        }
-        if due.is_empty() {
-            return Ok(());
-        }
-        let api = self.api()?;
-        let mut refused = None;
-        for (profile, hash) in due {
-            // The consent as it is now: one withdrawn while an earlier
-            // profile was uploading is not sent.
-            let consented = self.state.read(|state| {
-                !state.profiles_deleted_here.contains(&profile.person_id)
-                    && state
-                        .profiles
-                        .get(&profile.person_id)
-                        .is_some_and(|entry| entry.consent.is_some())
-            });
-            if !consented {
-                continue;
-            }
-            let answer = match api.put_profile(&profile).await {
-                Ok(answer) => answer,
-                // June cannot be reached or the sign-in is gone: the pass
-                // stops here.
-                Err(error) if error.is_transient() || error == CallError::Unauthenticated => {
-                    return Err(error);
-                }
-                // One profile June refuses does not hold up the others,
-                // nor the pass's meetings; it is tried again next pass.
-                Err(error) => {
-                    tracing::warn!("June refused a voice profile: {error}");
-                    refused.get_or_insert(error);
-                    continue;
-                }
-            };
-            if answer.status == PutStatus::Deleted {
-                // June keeps a tombstone for this person and refuses the
-                // profile: the consent goes, the voice stays here. A
-                // deletion made in June arrives through `changes` and
-                // removes the voice there; a tombstone of this computer's
-                // own withdrawal must not.
-                tracing::info!("June refused a voice profile it deleted before");
-                self.state.update(|state| {
-                    state.profiles.remove(&profile.person_id);
-                });
-            } else {
-                self.state.update(|state| {
-                    // Consent withdrawn while the upload ran: the queued
-                    // deletion goes next, and nothing is recorded as sent.
-                    if state.profiles_deleted_here.contains(&profile.person_id) {
-                        return;
-                    }
-                    let entry = state.profiles.entry(profile.person_id).or_default();
-                    entry.uploaded_hash = Some(hash);
-                    entry.revision = Some(answer.revision);
-                });
-            }
-        }
-        refused.map_or(Ok(()), Err)
-    }
-
-    /// Brings a profile June has in a newer revision to this computer: the
-    /// person is created or updated with June's name, email, voice and
-    /// consent.
-    async fn pull_profile(&self, change: &Change) -> Result<(), CallError> {
-        let known = self.state.read(|state| {
-            (
-                state
-                    .profiles
-                    .get(&change.id)
-                    .and_then(|profile| profile.revision),
-                state.profiles_deleted_here.contains(&change.id),
-            )
-        });
-        if known.1 || known.0.is_some_and(|revision| revision >= change.revision) {
-            return Ok(());
-        }
-        let profile = match self.api()?.get_profile(change.id).await {
-            Ok(Some(profile)) => profile,
-            Ok(None) => return Ok(()),
-            Err(CallError::Wire(error)) => {
-                // Another embedding model or a shape this build does not
-                // read: skipped for this revision, not retried in a loop.
-                tracing::warn!("a voice profile from June was skipped: {error}");
-                self.state.update(|state| {
-                    state.profiles.entry(change.id).or_default().revision = Some(change.revision);
-                });
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
-        let existing = self
-            .local
-            .person(profile.person_id)
-            .await
-            .map_err(local_error)?;
-        let person = Person {
-            id: profile.person_id,
-            display_name: profile.display_name.clone(),
-            email: profile
-                .email
-                .clone()
-                .or_else(|| existing.as_ref().and_then(|person| person.email.clone())),
-            embedding: Some(profile.embedding.clone()),
-            sample_count: profile.sample_count,
-            created_at: existing
-                .as_ref()
-                .map_or_else(|| (self.now)(), |person| person.created_at),
-        };
-        let (local, state, revision) = (self.local.clone(), self.state.clone(), change.revision);
-        self.shielded(async move {
-            local.save_person(person).await.map_err(local_error)?;
-            let hash = profile.content_hash();
-            state.update(|state| {
-                // Withdrawn here while the profile came down: June deletes it next.
-                if state.profiles_deleted_here.contains(&profile.person_id) {
-                    return;
-                }
-                let entry = state.profiles.entry(profile.person_id).or_default();
-                entry.consent = Some(profile.consent.clone());
-                entry.uploaded_hash = Some(hash);
-                entry.revision = Some(revision);
-            });
-            Ok(())
-        })
-        .await?
-    }
-
-    // ─── Meetings ──────────────────────────────────────────────────────
 
     /// Delivers one ready meeting through `destination` as the delivery
     /// coordinator does and saves its June row (unless the meeting was
@@ -806,7 +516,7 @@ impl Link {
         Ok(())
     }
 
-    /// One pass: deletions both ways, profiles both ways, the backlog.
+    /// One pass: deletions both ways, the backlog.
     pub async fn pass(
         &self,
         destination: &JuneDestination,
@@ -814,21 +524,13 @@ impl Link {
     ) -> Result<(), CallError> {
         self.send_deletions().await?;
         self.finish_deletions_in_june().await?;
-        // A profile June refuses is reported after the meetings went.
-        let profiles = match self.push_profiles().await {
-            Err(error) if error.is_transient() || error == CallError::Unauthenticated => {
-                return Err(error);
-            }
-            other => other,
-        };
-        self.redeliver(destination, retry_after).await?;
-        profiles
+        self.redeliver(destination, retry_after).await
     }
 
     /// One pass outside the loop, for `steno june sync`: registers the
     /// device, reads the account (another account than the state's starts
-    /// fresh), records `consents`, applies `changes` once, sends the
-    /// deletions and profiles, then delivers `meetings` (each one ready
+    /// fresh), applies `changes` once, sends the
+    /// deletions, then delivers `meetings` (each one ready
     /// meeting, its June row saved as the coordinator would) and the
     /// backlog.
     pub async fn sync_once(
@@ -836,7 +538,6 @@ impl Link {
         device: &DeviceInfo,
         destination: &JuneDestination,
         meetings: &[Uuid],
-        consents: &[(Uuid, ConsentKind)],
     ) -> Result<SyncReport, CallError> {
         let api = self.api()?;
         api.register_device(device).await?;
@@ -851,9 +552,6 @@ impl Link {
                 .forget_june_deliveries()
                 .await
                 .map_err(local_error)?;
-        }
-        for &(person_id, kind) in consents {
-            self.set_consent(person_id, Some(kind));
         }
         let changes = api.changes().await?;
         self.apply_changes(&changes).await?;

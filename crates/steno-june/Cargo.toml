@@ -1,6 +1,6 @@
 [package]
 name = "steno-june"
-description = "June sync: sign-in with a June account and two-way sync of meetings and voice profiles over Convex"
+description = "June sync: sign-in with a June account and two-way sync of meetings over Convex"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -31,7 +31,7 @@ const rows: Array<[string, string, "local" | "yours"]> = [
 	],
 	[
 		"June mode (opt-in)",
-		"After you sign in with June: the transcript, summary, speaker names and suggestions, and the voice profiles you consented to. Never audio.",
+		"After you sign in with June: the transcript, summary, speaker names and suggestions. Audio and voice profiles stay on this computer.",
 		"yours",
 	],
 ];

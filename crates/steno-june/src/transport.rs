@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::session::TokenSource;
-use crate::wire::{Changes, Profile, PutAnswer, WireError, id_string};
+use crate::wire::{Changes, PutAnswer, WireError, id_string};
 
 /// Why a call failed.
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -438,42 +438,6 @@ impl JuneApi {
             )
             .await
             .map(drop)
-    }
-
-    pub async fn get_profile(&self, person_id: Uuid) -> Result<Option<Profile>, CallError> {
-        let value = self
-            .transport
-            .query(
-                paths::GET_PROFILE,
-                json!({ "personId": id_string(person_id) }),
-            )
-            .await?;
-        if value.is_null() {
-            return Ok(None);
-        }
-        Ok(Some(Profile::from_value(&value)?))
-    }
-
-    pub async fn put_profile(&self, profile: &Profile) -> Result<PutAnswer, CallError> {
-        let value = self
-            .transport
-            .mutation(
-                paths::PUT_PROFILE,
-                json!({ "deviceId": self.device_id, "profile": profile.to_value() }),
-            )
-            .await?;
-        Ok(PutAnswer::from_value(&value)?)
-    }
-
-    pub async fn delete_profile(&self, person_id: Uuid) -> Result<DeleteStatus, CallError> {
-        let value = self
-            .transport
-            .mutation(
-                paths::DELETE_PROFILE,
-                json!({ "deviceId": self.device_id, "personId": id_string(person_id) }),
-            )
-            .await?;
-        delete_status(&value)
     }
 }
 

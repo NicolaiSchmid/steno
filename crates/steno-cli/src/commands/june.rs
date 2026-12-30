@@ -15,7 +15,7 @@ use steno_june::local::StoreLibrary;
 use steno_june::session::StaticToken;
 use steno_june::state::{FileStateStore, SharedState};
 use steno_june::transport::{ConvexTransport, DeviceInfo, JuneApi};
-use steno_june::wire::{ConsentKind, id_string};
+use steno_june::wire::id_string;
 use uuid::Uuid;
 
 use crate::wiring::{DatabaseOptions, Failure, Outcome, parse_uuid, paths};
@@ -31,7 +31,7 @@ pub enum JuneCommand {
     /// Print the account the token belongs to.
     Whoami(Connection),
     /// One sync pass: register this device, apply June's deletions, send
-    /// the deletions and consented voice profiles, deliver the meetings.
+    /// the deletions, deliver the meetings.
     Sync(Sync),
 }
 
@@ -70,26 +70,13 @@ pub struct Sync {
     /// pending or failed.
     #[arg(long = "meeting", value_parser = parse_uuid)]
     pub meetings: Vec<Uuid>,
-    /// Record consent for a person's voice profile (`<person-id>` for
-    /// someone who agreed, `self:<person-id>` for your own voice) before the
-    /// pass; repeat for more.
-    #[arg(long = "consent", value_name = "PERSON")]
-    pub consents: Vec<String>,
-    /// The sync's state file: device id, deletions owed, consents.
+    /// The sync's state file: device id, deletions owed.
     /// Defaults to `june-cli-sync.json` in the support directory, apart
     /// from the app's.
     #[arg(long = "state", value_name = "PATH")]
     pub state: Option<PathBuf>,
     #[command(flatten)]
     pub database: DatabaseOptions,
-}
-
-fn consent(argument: &str) -> Result<(Uuid, ConsentKind), Failure> {
-    let (kind, id) = match argument.strip_prefix("self:") {
-        Some(id) => (ConsentKind::Own, id),
-        None => (ConsentKind::Confirmed, argument),
-    };
-    Ok((parse_uuid(id).map_err(Failure::usage)?, kind))
 }
 
 impl June {
@@ -115,11 +102,6 @@ impl June {
 
 impl Sync {
     async fn run(self) -> Outcome {
-        let consents = self
-            .consents
-            .iter()
-            .map(|argument| consent(argument))
-            .collect::<Result<Vec<_>, _>>()?;
         let store = self.database.open()?;
         let state_file = match self.state {
             Some(path) => path,
@@ -141,7 +123,7 @@ impl Sync {
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
         };
         let report = link
-            .sync_once(&device, &destination, &self.meetings, &consents)
+            .sync_once(&device, &destination, &self.meetings)
             .await
             .map_err(Failure::runtime)?;
         let delivered: Vec<_> = report

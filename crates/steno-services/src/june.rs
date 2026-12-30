@@ -17,7 +17,7 @@ use steno_june::JuneSync;
 use steno_june::local::StoreLibrary;
 use steno_june::state::{FileStateStore, SharedState};
 use steno_june::transport::DeviceInfo;
-use steno_june::wire::{CONSENT_STATEMENT, ConsentKind, OWN_VOICE_STATEMENT, STATEMENT_VERSION};
+use steno_june::wire::{CONSENT_STATEMENT, OWN_VOICE_STATEMENT, STATEMENT_VERSION};
 use uuid::Uuid;
 
 use crate::block_on;
@@ -99,13 +99,6 @@ pub struct HostJune {
     pub opener: Arc<dyn Opener>,
 }
 
-fn consent_kind(kind: JuneConsentKind) -> ConsentKind {
-    match kind {
-        JuneConsentKind::Own => ConsentKind::Own,
-        JuneConsentKind::Confirmed => ConsentKind::Confirmed,
-    }
-}
-
 impl June for HostJune {
     fn state(&self) -> JuneState {
         let status = self.sync.status();
@@ -122,7 +115,7 @@ impl June for HostJune {
             needs_sign_in: status.sync.needs_sign_in,
             last_synced_at: status.sync.last_synced_at,
             sync_error: status.sync.last_error,
-            voices_revision: status.profiles_fingerprint,
+            voices_revision: 0,
         }
     }
 
@@ -149,38 +142,12 @@ impl June for HostJune {
         block_on(self.sync.runtime(), self.sync.stop_syncing())
     }
 
+    // Keep older bridge clients compatible without exposing local voices.
     fn voices(&self) -> Vec<JuneVoice> {
-        let (persons, self_id) = match (
-            self.store.persons(),
-            self.store
-                .settings()
-                .map(|settings| settings.self_person_id),
-        ) {
-            (Ok(persons), Ok(self_id)) => (persons, self_id),
-            (Err(error), _) | (_, Err(error)) => {
-                tracing::warn!("June's voice list could not be read: {error}");
-                return Vec::new();
-            }
-        };
-        self.sync
-            .voice_profiles(&persons, self_id)
-            .into_iter()
-            .map(|row| JuneVoice {
-                person_id: row.person_id,
-                name: row.display_name,
-                is_me: row.is_self,
-                consent: row.consent.map(|consent| match consent.kind {
-                    ConsentKind::Own => JuneConsentKind::Own,
-                    ConsentKind::Confirmed => JuneConsentKind::Confirmed,
-                }),
-                in_june: row.in_june,
-            })
-            .collect()
+        Vec::new()
     }
 
-    fn set_consent(&self, person_id: Uuid, consent: Option<JuneConsentKind>) {
-        self.sync.set_consent(person_id, consent.map(consent_kind));
-    }
+    fn set_consent(&self, _person_id: Uuid, _consent: Option<JuneConsentKind>) {}
 
     fn meeting_deleted(&self, meeting_id: Uuid) {
         self.sync.meeting_deleted_here(meeting_id);
