@@ -66,9 +66,6 @@ pub struct DecodeStats {
     pub recoveries_accepted: usize,
     /// Windows abandoned at the token budget; their tail is truncated.
     pub runaways: usize,
-    /// Spans left undecoded because they hold no voice
-    /// ([`crate::pipeline::has_voice`]).
-    pub voiceless: usize,
 }
 
 impl DecodeStats {
@@ -80,7 +77,6 @@ impl DecodeStats {
         self.recoveries_tried += other.recoveries_tried;
         self.recoveries_accepted += other.recoveries_accepted;
         self.runaways += other.runaways;
-        self.voiceless += other.voiceless;
     }
 }
 

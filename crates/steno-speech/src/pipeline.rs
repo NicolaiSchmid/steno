@@ -1,14 +1,12 @@
 //! The pipeline above the tensors: VAD regions, the partition into owned spans
 //! ([`partition`]: pause-aligned chunks and extra windows over the gaps), one
-//! decode per span that holds a voice ([`has_voice`]) with an empty-decode
-//! recovery for a chunk, the spans' words joined in order (`join`), then
-//! words, segments and the language tag. Generic over [`SpeechBackend`]; a
-//! fake backend drives it in tests.
+//! decode per span with an empty-decode recovery for a chunk, the spans' words
+//! joined in order (`join`), then words, segments and the language tag. Generic
+//! over [`SpeechBackend`]; a fake backend drives it in tests.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use steno_core::signal::{Analysis, FrameKind};
 use steno_core::{LanguageTag, RawSegment, TimedWord};
 
 use crate::backend::{FRAME_SAMPLES, SAMPLE_RATE, SpeechBackend, sample_count};
@@ -58,39 +56,6 @@ pub struct PipelineConfig {
     pub decoder: DecoderConfig,
     pub recovery: RecoveryConfig,
     pub segmenter: TranscriptSegmenter,
-    /// Decode a span that holds no voice ([`has_voice`]) too. Off by
-    /// default: the unpinned model hears short words in broadband noise,
-    /// which an energy VAD passes as speech.
-    pub decode_voiceless: bool,
-}
-
-/// Samples per frame [`has_voice`] judges: 30 ms.
-const VOICE_FRAME: usize = SAMPLE_RATE * 3 / 100;
-/// Voiced frames a window needs: 0.12 s, under the vowel of a short "ja".
-const VOICED_FRAMES: usize = 4;
-/// A frame under this RMS (-80 dBFS) is quiet, not voiced.
-const VOICE_FLOOR_RMS: f32 = 1e-4;
-
-/// Whether 16 kHz `samples` hold a voice: four frames of 30 ms (0.12 s) or
-/// more with the formants or the pitch of voiced speech
-/// ([`steno_core::signal`]), not the flat, pitchless spectrum of broadband
-/// noise. Silence and steady noise hold none; quiet speech, a lone "ja"
-/// and speech under noise 10 dB down do. Music and hum count as voice, and
-/// are decoded as before.
-#[must_use]
-pub fn has_voice(samples: &[f32]) -> bool {
-    samples
-        .as_chunks::<VOICE_FRAME>()
-        .0
-        .iter()
-        .filter(|frame| {
-            let mut analysis = Analysis::new(SAMPLE_RATE as u32);
-            analysis.add(frame.as_slice());
-            analysis.kind(VOICE_FLOOR_RMS) == FrameKind::Structured
-        })
-        .take(VOICED_FRAMES)
-        .count()
-        == VOICED_FRAMES
 }
 
 /// Everything one transcription produced, from the segments the engine
@@ -443,10 +408,9 @@ struct ChunkDecoder<'a, B: ?Sized> {
 }
 
 impl<B: SpeechBackend + ?Sized> ChunkDecoder<'_, B> {
-    /// The span's tokens: none for a window without a voice ([`has_voice`],
-    /// unless [`PipelineConfig::decode_voiceless`]); an extra window's whole
-    /// decode; a chunk's, recovered when it looks empty (for the first chunk
-    /// see [`RecoveryConfig::first_chunk_as_before`]).
+    /// The span's tokens: an extra window's whole decode; a chunk's, recovered
+    /// when it looks empty (for the first chunk see
+    /// [`RecoveryConfig::first_chunk_as_before`]).
     fn decode_span(
         &mut self,
         samples: &[f32],
@@ -454,13 +418,6 @@ impl<B: SpeechBackend + ?Sized> ChunkDecoder<'_, B> {
         speech: &[Range<usize>],
         stats: &mut DecodeStats,
     ) -> Result<Decoded, SpeechError> {
-        if !self.config.decode_voiceless && !has_voice(&samples[span.window.clone()]) {
-            stats.voiceless += 1;
-            return Ok(Decoded {
-                tokens: Vec::new(),
-                window: span.window.clone(),
-            });
-        }
         let mut tokens = self.decode_range(samples, span.window.clone(), stats)?;
         let window = span.window.clone();
         let judged = self.judged_as_before(span, speech);
@@ -858,8 +815,6 @@ mod fake {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-
-    use steno_core::testing::signals;
 
     use super::fake::{FrameTokenBackend, audio};
     use super::*;
@@ -2451,76 +2406,6 @@ mod tests {
             checked > 10_000 && frame0_clamped > 50 && on_grid > 2_000,
             "{checked} {frame0_clamped} {on_grid}"
         );
-    }
-
-    /// A short voiced sound of `seconds` at `rms`, from `at` s into
-    /// `samples` (16 kHz), added to what is there.
-    fn add_vowel(samples: &mut [f32], at: f32, seconds: f32, rms: f32) {
-        let start = sample_count(at);
-        let voice = signals::vowel(sample_count(seconds), SAMPLE_RATE as f32, rms);
-        for (x, v) in samples[start..].iter_mut().zip(voice) {
-            *x += v;
-        }
-    }
-
-    #[test]
-    fn noise_and_silence_hold_no_voice() {
-        let five = sample_count(5.0);
-        assert!(!has_voice(&vec![0.0; five]));
-        assert!(!has_voice(&signals::white_noise(five, 0.01, 1)));
-        assert!(!has_voice(&signals::pink_noise(five, 0.01, 2)));
-        assert!(!has_voice(&signals::pink_noise(five, 0.000_5, 3)), "quiet");
-    }
-
-    #[test]
-    fn quiet_speech_and_a_short_answer_hold_a_voice() {
-        let five = sample_count(5.0);
-        // A "ja" of 0.2 s at -50 dBFS in silence.
-        let mut quiet = vec![0.0; five];
-        add_vowel(&mut quiet, 2.0, 0.2, 0.003);
-        assert!(has_voice(&quiet));
-        // The same over pink noise 10 dB below it.
-        let mut over_noise = signals::pink_noise(five, 0.001, 4);
-        add_vowel(&mut over_noise, 2.0, 0.2, 0.003);
-        assert!(has_voice(&over_noise));
-        // Too short to be a word: a 50 ms blip touches three frames.
-        let mut blip = vec![0.0; five];
-        add_vowel(&mut blip, 2.0, 0.05, 0.003);
-        assert!(!has_voice(&blip));
-    }
-
-    #[test]
-    fn a_window_of_noise_never_reaches_the_decoder() {
-        let mut t = transcriber(PipelineConfig::default(), 0);
-        let samples = signals::white_noise(sample_count(20.0), 0.02, 5);
-        let transcript = t.transcribe(&samples, None).unwrap();
-        assert!(transcript.tokens.is_empty() && transcript.segments.is_empty());
-        assert!(!transcript.speech.is_empty(), "the energy VAD passed it");
-        assert_eq!(transcript.stats.voiceless, transcript.spans.len());
-        assert_eq!(t.workers[0].windows.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn a_short_answer_in_noise_is_decoded() {
-        let mut t = transcriber(PipelineConfig::default(), 0);
-        let mut samples = signals::pink_noise(sample_count(8.0), 0.001, 6);
-        add_vowel(&mut samples, 3.0, 0.25, 0.01);
-        let transcript = t.transcribe(&samples, None).unwrap();
-        assert!(transcript.stats.voiceless < transcript.spans.len());
-        assert!(t.workers[0].windows.load(Ordering::SeqCst) > 0);
-    }
-
-    #[test]
-    fn decode_voiceless_decodes_noise_as_before() {
-        let config = PipelineConfig {
-            decode_voiceless: true,
-            ..PipelineConfig::default()
-        };
-        let mut t = transcriber(config, 0);
-        let samples = signals::white_noise(sample_count(5.0), 0.000_4, 5);
-        let transcript = t.transcribe(&samples, None).unwrap();
-        assert_eq!(transcript.stats.voiceless, 0);
-        assert!(t.workers[0].windows.load(Ordering::SeqCst) > 0);
     }
 
     mod differential;
