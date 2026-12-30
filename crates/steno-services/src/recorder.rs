@@ -1389,18 +1389,13 @@ impl CaptureRecorder {
             None => (None, None),
         };
         let event = event.as_ref();
-        match (event, &pending) {
-            // The id only: an event's title and attendees stay out of the log.
-            (Some(event), _) => {
-                tracing::info!(meeting = %meeting_id, event = %event.id, "the calendar event picked");
-            }
-            (None, Some(_)) => {
-                tracing::info!(meeting = %meeting_id, "the calendar has not answered yet");
-            }
-            (None, None) => {
-                tracing::info!(meeting = %meeting_id, "no calendar event");
-            }
-        }
+        // The id only: an event's title and attendees stay out of the log.
+        tracing::info!(
+            meeting = %meeting_id,
+            event = ?event.map(|event| &event.id),
+            calendar_pending = pending.is_some(),
+            "the calendar event at the start"
+        );
         let begun = intake.begin(
             meeting_id,
             source,
@@ -1425,7 +1420,7 @@ impl CaptureRecorder {
         let (store, pipeline, zone) = (self.store.clone(), self.pipeline.clone(), self.zone);
         pending.then(move |event| {
             let Some(event) = event else {
-                tracing::info!(%meeting_id, "no calendar event after the start");
+                tracing::info!(meeting = %meeting_id, "no calendar event after the start");
                 return;
             };
             let intake = LocalRecordingIntake::over(store, pipeline.current(), zone);

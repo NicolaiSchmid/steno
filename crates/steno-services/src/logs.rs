@@ -171,8 +171,7 @@ impl RotatingFile {
     }
 
     /// Shifts every file up one number, dropping the last.
-    fn rotate(&mut self) {
-        self.file = None;
+    fn rotate(&self) {
         let _ = std::fs::remove_file(self.path(KEPT_LOG_FILES - 1));
         for number in (0..KEPT_LOG_FILES - 1).rev() {
             let _ = std::fs::rename(self.path(number), self.path(number + 1));
@@ -183,28 +182,23 @@ impl RotatingFile {
 impl Write for RotatingFile {
     /// Writes one line, starting a new file first when it would pass the
     /// cap (a line alone over the cap still goes into a file of its own).
+    /// After a failed write the file is opened again at the next line: the
+    /// folder may have gone.
     fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
         let length = line.len() as u64;
-        if self.file.is_none() {
-            self.file = Some(self.open()?);
-        }
-        if self
-            .file
-            .as_ref()
-            .is_some_and(|(_, size)| *size > 0 && size + length > LOG_FILE_BYTES)
-        {
+        let (mut file, mut size) = match self.file.take() {
+            Some(open) => open,
+            None => self.open()?,
+        };
+        if size > 0 && size + length > LOG_FILE_BYTES {
+            // Closed first: Windows renames no open file.
+            drop(file);
             self.rotate();
-            self.file = Some(self.open()?);
+            (file, size) = self.open()?;
         }
-        let (file, size) = self.file.as_mut().expect("opened above");
-        let result = file.write_all(line);
-        if result.is_err() {
-            // Opened again at the next line: the folder may have gone.
-            self.file = None;
-        } else {
-            *size += length;
-        }
-        result.map(|()| line.len())
+        file.write_all(line)?;
+        self.file = Some((file, size + length));
+        Ok(line.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

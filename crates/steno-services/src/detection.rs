@@ -362,16 +362,14 @@ impl DetectionController {
                 MeetingEvent::MicrophoneOpened { bundle_id, pid } => {
                     let app_name = (self.app_names)(bundle_id.as_deref());
                     let call_app = bundle_id.is_some().then(|| app_name.clone());
-                    let outcome = if busy {
-                        "passed to the recording"
-                    } else if !state.enabled {
-                        "no prompt: detection is off"
-                    } else if state.prompt.is_some() {
-                        "no prompt: one is up"
-                    } else {
-                        "prompting"
-                    };
-                    tracing::info!(app = ?bundle_id, pid, "microphone opened; {outcome}");
+                    tracing::info!(
+                        app = ?bundle_id,
+                        pid,
+                        recording = busy,
+                        detection = state.enabled,
+                        prompt_up = state.prompt.is_some(),
+                        "microphone opened"
+                    );
                     if busy {
                         Some(MicrophoneActivity::Opened { app_name: call_app })
                     } else {
