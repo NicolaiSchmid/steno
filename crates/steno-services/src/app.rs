@@ -755,7 +755,6 @@ pub fn build_with_import(
         withheld_api_key,
         june: Some(Arc::new(crate::june::HostJune {
             sync: june.clone(),
-            store: store.clone(),
             opener: options.opener.clone(),
         })),
     };

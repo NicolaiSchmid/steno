@@ -4,8 +4,7 @@
 //!
 //! Signed in with a June account ([`auth`], [`loopback`], [`session`]),
 //! Steno sends each finished meeting to June as text and keeps it there in
-//! step: revisions, deletions both ways, and voice profiles the user
-//! confirmed consent for ([`engine`], [`destination`]). Nothing in Steno's
+//! step with revisions and deletions in both directions ([`engine`], [`destination`]). Nothing in Steno's
 //! core depends on this crate, and without a sign-in it makes no call to
 //! June.
 //!
@@ -35,7 +34,7 @@ pub use auth::AuthError;
 pub use config::JuneEndpoints;
 pub use destination::JuneDestination;
 pub use engine::{Link, SyncStatus};
-pub use sync::{JuneStatus, JuneSync, VoiceProfileRow};
+pub use sync::{JuneStatus, JuneSync};
 pub use transport::{Account, CallError, JuneApi};
 pub use wire::{ConsentKind, STATEMENT_VERSION};
 

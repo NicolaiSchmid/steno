@@ -297,7 +297,7 @@ That is local mode, the default. There is no Steno server. Disk encryption is Fi
 
 **June mode** is opt-in: Settings > Export > Sign in with June (the desktop app; the Swift Mac
 app has local mode only). June receives the transcript, summary, speaker names and
-suggestions, and the voice profiles you consented to; never audio. A meeting deleted on
+suggestions. Audio and voice profiles stay on this computer. A meeting deleted on
 either side is deleted on the other, and signing out stops the sync and keeps every meeting
 on this computer. Details: [`.plans/2026-12-11-june-sync.md`](.plans/2026-12-11-june-sync.md).
 

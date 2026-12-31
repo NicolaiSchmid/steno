@@ -1,7 +1,7 @@
 //! The sync state machine against `FakeJune`, the Steno sync API in
 //! memory, over a real store: upload, the four `putMeeting` answers, the
 //! retries, deletions in both directions with their acknowledgements, and
-//! voice profiles behind consent. No network.
+//! local-only voice profiles. No network.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -546,122 +546,34 @@ async fn deleting_a_meeting_june_never_had_is_fine() {
 }
 
 #[tokio::test]
-async fn no_profile_leaves_without_consent() {
+async fn legacy_profile_changes_do_not_touch_local_voices() {
     let harness = harness();
-    harness.person(1, "Ada");
-    harness.link.push_profiles().await.unwrap();
-    assert_eq!(
-        harness.june.calls_to(paths::PUT_PROFILE),
-        [] as [steno_june::testing::Call; 0]
-    );
-}
-
-#[tokio::test]
-async fn a_consented_profile_goes_once_and_again_when_it_changes() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
+    let local = harness.person(1, "Ada");
+    let other = harness_profile();
+    harness.june.add_profile(other.to_value());
+    harness.june.delete_profile_in_june(&id_string(local.id));
     harness
         .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    harness.link.push_profiles().await.unwrap();
-    let puts = harness.june.calls_to(paths::PUT_PROFILE);
-    assert_eq!(puts.len(), 1);
-    let sent = &puts[0].args["profile"];
-    assert_eq!(sent["consent"]["kind"], "confirmed");
-    assert_eq!(sent["consent"]["statementVersion"], wire::STATEMENT_VERSION);
-    assert_eq!(sent["consent"]["confirmedAt"], "2025-12-10T20:53:20.000Z");
-    assert_eq!(sent["personId"], id_string(ada.id));
-
-    let mut more = ada.clone();
-    more.sample_count = 2;
-    harness.store.save_person(&more).unwrap();
-    harness.link.push_profiles().await.unwrap();
-    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 2);
-}
-
-#[tokio::test]
-async fn withdrawing_consent_deletes_the_profile_in_june_and_keeps_the_voice_here() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness.link.set_consent(ada.id, Some(ConsentKind::Own));
-    harness.link.push_profiles().await.unwrap();
-    harness.link.set_consent(ada.id, None);
+        .apply_changes(&harness.changes().await)
+        .await
+        .unwrap();
     harness
         .link
         .pass(&harness.destination, FAILED_ROW_RETRY)
         .await
         .unwrap();
-    assert!(harness.june.profile(&id_string(ada.id)).is_none());
-    assert!(
-        harness
-            .store
-            .person(ada.id)
-            .unwrap()
-            .unwrap()
-            .embedding
-            .is_some()
-    );
-    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
-}
-
-#[tokio::test]
-async fn a_profile_june_deleted_loses_its_voice_here_and_is_acknowledged() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    harness.june.delete_profile_in_june(&id_string(ada.id));
-    harness
-        .link
-        .apply_changes(&harness.changes().await)
-        .await
-        .unwrap();
-    let kept = harness.store.person(ada.id).unwrap().unwrap();
-    assert_eq!(kept.display_name, "Ada", "the person stays");
-    assert_eq!(kept.embedding, None);
-    assert!(
-        harness
-            .june
-            .acknowledged(&harness.device(), &id_string(ada.id))
-    );
-    assert_eq!(harness.link.consent(ada.id), None);
-    // Not sent back up.
-    harness.link.push_profiles().await.unwrap();
-    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
-}
-
-#[tokio::test]
-async fn a_profile_from_another_computer_comes_down_with_its_consent() {
-    let harness = harness();
-    let other = harness_profile();
-    harness.june.add_profile(other.to_value());
-    harness
-        .link
-        .apply_changes(&harness.changes().await)
-        .await
-        .unwrap();
-    let person = harness.store.person(other.person_id).unwrap().unwrap();
-    assert_eq!(person.display_name, "Grace");
-    assert_eq!(person.embedding, Some(other.embedding.clone()));
+    assert!(harness.store.person(other.person_id).unwrap().is_none());
     assert_eq!(
-        harness.link.consent(other.person_id).unwrap().kind,
-        ConsentKind::Confirmed
+        harness.store.person(local.id).unwrap().unwrap().embedding,
+        local.embedding
     );
-    // Not sent back, and not fetched again for the same revision.
-    harness.link.push_profiles().await.unwrap();
-    harness
-        .link
-        .apply_changes(&harness.changes().await)
-        .await
-        .unwrap();
-    assert_eq!(
-        harness.june.calls_to(paths::PUT_PROFILE),
-        [] as [steno_june::testing::Call; 0]
-    );
-    assert_eq!(harness.june.calls_to(paths::GET_PROFILE).len(), 1);
+    for path in [
+        paths::GET_PROFILE,
+        paths::PUT_PROFILE,
+        paths::DELETE_PROFILE,
+    ] {
+        assert_eq!(harness.june.calls_to(path).len(), 0, "{path}");
+    }
 }
 
 fn harness_profile() -> wire::Profile {
@@ -765,34 +677,6 @@ async fn wait_for(mut done: impl FnMut() -> bool) {
     panic!("timed out");
 }
 
-#[tokio::test]
-async fn consent_withdrawn_during_the_upload_still_deletes_the_profile_in_june() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    let link = harness.link.clone();
-    let person = ada.id;
-    harness.june.before_answer(move |path, _| {
-        if path == paths::PUT_PROFILE {
-            link.set_consent(person, None);
-        }
-    });
-    harness.link.push_profiles().await.unwrap();
-    assert!(
-        harness.june.profile(&id_string(ada.id)).is_some(),
-        "it landed"
-    );
-    harness.link.send_deletions().await.unwrap();
-    assert!(harness.june.profile(&id_string(ada.id)).is_none());
-    assert_eq!(harness.link.consent(ada.id), None);
-    harness.link.push_profiles().await.unwrap();
-    assert_eq!(harness.june.calls_to(paths::PUT_PROFILE).len(), 1);
-}
-
-/// Sign-out closes the link: a delivery under way finishes first, and the
-/// next one makes no call.
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_waits_for_a_delivery_under_way_and_refuses_the_next() {
     let harness = Arc::new(harness());
@@ -820,111 +704,14 @@ async fn closing_waits_for_a_delivery_under_way_and_refuses_the_next() {
 }
 
 #[tokio::test]
-async fn a_consent_withdrawn_while_another_profile_uploads_is_not_sent() {
+async fn a_sync_as_another_account_forgets_pending_deletions() {
     let harness = harness();
-    let ada = harness.person(1, "Ada");
-    let grace = harness.person(2, "Grace");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness
-        .link
-        .set_consent(grace.id, Some(ConsentKind::Confirmed));
-    let link = harness.link.clone();
-    let ada_id = id_string(ada.id);
-    // While the first upload runs, the other person's consent goes.
-    harness.june.before_answer(move |path, args| {
-        if path == paths::PUT_PROFILE {
-            let other = if args["profile"]["personId"] == ada_id.as_str() {
-                grace.id
-            } else {
-                ada.id
-            };
-            link.set_consent(other, None);
-        }
-    });
-    harness.link.push_profiles().await.unwrap();
-    let sent = harness.june.calls_to(paths::PUT_PROFILE);
-    assert_eq!(sent.len(), 1, "only the first went");
-}
-
-/// With a consent confirmed after the deletion, June revives the profile.
-#[tokio::test]
-async fn consent_given_again_after_a_withdrawal_reaches_june() {
-    let harness = harness_with_clock(Box::new(Utc::now));
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    harness.link.set_consent(ada.id, None);
-    harness.link.send_deletions().await.unwrap();
-    assert!(harness.june.profile(&id_string(ada.id)).is_none());
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    assert!(harness.june.profile(&id_string(ada.id)).is_some());
-    assert!(harness.link.consent(ada.id).is_some());
-    assert!(
-        harness
-            .store
-            .person(ada.id)
-            .unwrap()
-            .unwrap()
-            .embedding
-            .is_some()
-    );
-}
-
-/// June still refusing a profile (a consent no later than its deletion):
-/// the consent goes, the voice stays here.
-#[tokio::test]
-async fn consent_given_again_after_a_withdrawal_keeps_the_voice_here() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    harness.link.set_consent(ada.id, None);
-    harness.link.send_deletions().await.unwrap();
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness
-        .link
-        .pass(&harness.destination, FAILED_ROW_RETRY)
-        .await
-        .unwrap();
-    // June refuses the profile it holds a tombstone for; the voice stays.
-    assert!(
-        harness
-            .store
-            .person(ada.id)
-            .unwrap()
-            .unwrap()
-            .embedding
-            .is_some()
-    );
-    assert_eq!(harness.link.consent(ada.id), None);
-}
-
-#[tokio::test]
-async fn a_sync_as_another_account_forgets_the_previous_account_s_consents() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
     harness.link.meeting_deleted_here(Uuid::from_u128(77));
     harness.link.remember_account(steno_june::Account {
         user_id: "user_previous".to_owned(),
         email: None,
         name: None,
     });
-    let grace = harness.person(2, "Grace");
     let report = harness
         .link
         .sync_once(
@@ -935,18 +722,10 @@ async fn a_sync_as_another_account_forgets_the_previous_account_s_consents() {
             },
             &harness.destination,
             &[],
-            &[(grace.id, ConsentKind::Confirmed)],
         )
         .await
         .unwrap();
     assert_eq!(report.account.user_id, "user_1");
-    let sent: Vec<_> = harness
-        .june
-        .calls_to(paths::PUT_PROFILE)
-        .into_iter()
-        .map(|call| call.args["profile"]["personId"].clone())
-        .collect();
-    assert_eq!(sent, [serde_json::json!(id_string(grace.id))]);
     assert_eq!(
         harness.june.calls_to(paths::DELETE_MEETING),
         [] as [steno_june::testing::Call; 0]
@@ -1103,41 +882,6 @@ async fn june_refuses_more_than_500_ids_in_one_acknowledgement() {
     );
 }
 
-/// A profile June refuses does not hold up the meetings of the pass.
-#[tokio::test]
-async fn a_refused_profile_does_not_hold_up_the_meetings() {
-    let harness = harness();
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    let meeting = harness.meeting(1);
-    harness
-        .store
-        .save_delivery(&Delivery {
-            id: Delivery::id_for(meeting.id, DESTINATION_ID),
-            meeting_id: meeting.id,
-            destination_id: DESTINATION_ID.to_owned(),
-            status: DeliveryStatus::Pending,
-            last_attempt_at: None,
-            receipt: None,
-        })
-        .unwrap();
-    harness
-        .june
-        .fail_next([CallError::Refused("feature_hidden".to_owned())]);
-    let outcome = harness
-        .link
-        .pass(&harness.destination, FAILED_ROW_RETRY)
-        .await;
-    assert_eq!(
-        outcome,
-        Err(CallError::Refused("feature_hidden".to_owned()))
-    );
-    assert!(harness.june.meeting(&id_string(meeting.id)).is_some());
-}
-
-/// A delivery that waited while its meeting was deleted sends nothing.
 #[tokio::test]
 async fn a_delivery_of_a_meeting_deleted_meanwhile_sends_nothing() {
     let harness = harness();
@@ -1154,30 +898,4 @@ async fn a_delivery_of_a_meeting_deleted_meanwhile_sends_nothing() {
         harness.june.calls_to(paths::PUT_MEETING),
         [] as [steno_june::testing::Call; 0]
     );
-}
-
-/// Consent given again while the profile's deletion runs is kept.
-#[tokio::test]
-async fn consent_renewed_during_the_deletion_is_kept() {
-    // Ahead of June's clock, so the renewed consent dates after its
-    // tombstone at millisecond precision.
-    let harness = harness_with_clock(Box::new(|| Utc::now() + TimeDelta::seconds(1)));
-    let ada = harness.person(1, "Ada");
-    harness
-        .link
-        .set_consent(ada.id, Some(ConsentKind::Confirmed));
-    harness.link.push_profiles().await.unwrap();
-    harness.link.set_consent(ada.id, None);
-    let link = harness.link.clone();
-    let person = ada.id;
-    harness.june.before_answer(move |path, _| {
-        if path == paths::DELETE_PROFILE {
-            link.set_consent(person, Some(ConsentKind::Confirmed));
-        }
-    });
-    harness.link.send_deletions().await.unwrap();
-    assert!(harness.link.consent(ada.id).is_some());
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    harness.link.push_profiles().await.unwrap();
-    assert!(harness.june.profile(&id_string(ada.id)).is_some());
 }

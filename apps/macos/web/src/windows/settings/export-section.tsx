@@ -7,7 +7,7 @@ import {
 import type { ExportSettingsSnapshot } from "@/bridge/contract";
 import { send, useBridge, useSnapshot } from "@/bridge/hooks";
 import { DraftField } from "@/components/draft-field";
-import { JuneAccountCard, JuneVoiceProfilesCard } from "@/components/june-card";
+import { JuneAccountCard } from "@/components/june-card";
 import {
 	Button,
 	Callout,
@@ -72,7 +72,6 @@ export function ExportSection() {
 			id="export"
 		>
 			{june ? <JuneAccountCard june={june} /> : null}
-			{june ? <JuneVoiceProfilesCard june={june} /> : null}
 			<FormCard
 				footer={
 					exportSettings.enabled
