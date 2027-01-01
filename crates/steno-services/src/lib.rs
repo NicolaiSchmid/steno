@@ -68,7 +68,7 @@ mod testing;
 pub mod updates;
 
 pub use app::{App, AppOptions, BuildError, build, build_with_import, lock_database, open_store};
-pub use logs::{LOG_FILTER, flush_logs, log_to_stderr};
+pub use logs::{LOG_FILTER, flush_logs, log_to_stderr, log_to_stderr_and_file};
 pub use secrets::{
     FileSecretStore, KeyringSecretStore, KeyringUnavailable, secret_store, secret_store_with_unlock,
 };

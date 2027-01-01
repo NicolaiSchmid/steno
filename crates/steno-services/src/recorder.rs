@@ -750,6 +750,7 @@ fn follow_the_notices(
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
             };
             while let Ok(notice) = notices.recv() {
+                tracing::info!(?notice, "the capture sent a notice");
                 let Some(session) = session.upgrade() else {
                     return;
                 };
@@ -1371,6 +1372,7 @@ impl CaptureRecorder {
             });
         }
         begun.disarm();
+        tracing::info!(meeting = %meeting_id, ?mode, "the recording started");
         // Not joined: it may be the thread that finishes the recording.
         let this = self.this.clone();
         let spawned = std::thread::Builder::new()
@@ -1401,6 +1403,13 @@ impl CaptureRecorder {
             None => (None, None),
         };
         let event = event.as_ref();
+        // The id only: an event's title and attendees stay out of the log.
+        tracing::info!(
+            meeting = %meeting_id,
+            event = ?event.map(|event| &event.id),
+            calendar_pending = pending.is_some(),
+            "the calendar event at the start"
+        );
         let begun = intake.begin(
             meeting_id,
             source,
@@ -1424,23 +1433,30 @@ impl CaptureRecorder {
     fn name_when_answered(&self, pending: Lookup, meeting_id: Uuid) {
         let (store, pipeline, zone) = (self.store.clone(), self.pipeline.clone(), self.zone);
         pending.then(move |event| {
-            let Some(event) = event else { return };
+            let Some(event) = event else {
+                tracing::info!(meeting = %meeting_id, "no calendar event after the start");
+                return;
+            };
             let intake = LocalRecordingIntake::over(store, pipeline.current(), zone);
             let attendees = attendees_of(&event);
             match intake.name_after_event(meeting_id, &event.title, &event.id, &attendees) {
                 Ok(true) => {
-                    tracing::debug!(%meeting_id, "the calendar answered after the start");
+                    tracing::info!(
+                        meeting = %meeting_id,
+                        event = %event.id,
+                        "the calendar event picked after the start"
+                    );
                 }
                 Ok(false) => {
                     tracing::debug!(
-                        %meeting_id,
+                        meeting = %meeting_id,
                         "the calendar answered after the recording stopped or was renamed; \
                          its event is dropped"
                     );
                 }
                 Err(error) => {
                     tracing::debug!(
-                        %meeting_id,
+                        meeting = %meeting_id,
                         %error,
                         "the calendar event did not name the recording"
                     );
@@ -1607,6 +1623,12 @@ impl CaptureRecorder {
         };
         let meeting_id = active.meeting_id;
         let wall = active.recording_since.elapsed().as_secs_f64();
+        tracing::info!(
+            meeting = %meeting_id,
+            reason = reason.kind().as_str(),
+            seconds = active.recording_since.elapsed().as_secs(),
+            "the recording stops"
+        );
         let outcome = match active.session.stop() {
             Ok(result) => {
                 log_dropped_frames(meeting_id, &result.statistics);

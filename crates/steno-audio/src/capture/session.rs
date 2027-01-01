@@ -931,6 +931,7 @@ impl Core {
             }),
         );
         processing.start();
+        log_stream("the capture started", &stream);
         inner.active = Some(Active {
             meeting_id,
             stream,
@@ -1787,6 +1788,7 @@ impl Core {
                 watch.ask_again(now);
             }
         }
+        log_stream("the capture resumed", &stream);
         active.stream = stream;
         active.processing = Some(processing);
         active.device_changes += 1;
@@ -2018,6 +2020,31 @@ impl Drop for Unwinding<'_> {
             );
         }
     }
+}
+
+/// One `info` line for the stream a start or a rebuild opened: its rate,
+/// latencies and microphone, and each lane's channels (two for a stereo
+/// tap folded to mono). A device name is fine in the log; nothing else
+/// about the user is in a stream.
+fn log_stream(what: &str, stream: &CaptureStream) {
+    let lanes: Vec<String> = stream
+        .layout
+        .iter()
+        .flat_map(|layout| &layout.sources)
+        .map(|source| {
+            let channels = if source.right.is_some() { 2 } else { 1 };
+            format!("{}: {channels} ch", source.lane.as_str())
+        })
+        .collect();
+    tracing::info!(
+        sample_rate = stream.sample_rate,
+        input_latency_frames = stream.input_latency_frames,
+        output_latency_frames = stream.output_latency_frames,
+        input = ?stream.input.as_ref().and_then(|input| input.name.as_deref()),
+        fallback = stream.input.as_ref().is_some_and(|input| input.is_fallback),
+        lanes = %lanes.join(", "),
+        "{what}"
+    );
 }
 
 #[cfg(test)]

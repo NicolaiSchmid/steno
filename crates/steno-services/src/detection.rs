@@ -310,6 +310,9 @@ impl DetectionController {
         let enabled = {
             let mut state = self.state();
             let enabled = enabled && !state.stopped;
+            if state.enabled != enabled {
+                tracing::info!(enabled, "the meeting detection was turned on or off");
+            }
             state.enabled = enabled;
             if !enabled {
                 self.close(&mut state);
@@ -375,8 +378,16 @@ impl DetectionController {
             // A fresh edge supersedes the prompt a stop armed.
             Self::cancel_reprompt(&mut state);
             match event {
-                MeetingEvent::MicrophoneOpened { bundle_id, .. } => {
+                MeetingEvent::MicrophoneOpened { bundle_id, pid } => {
                     let (app_name, call_app) = self.names(bundle_id.as_deref());
+                    tracing::info!(
+                        app = ?bundle_id,
+                        pid,
+                        recording = busy,
+                        detection = state.enabled,
+                        prompt_up = state.prompt.is_some(),
+                        "the microphone was opened"
+                    );
                     if busy {
                         Some(MicrophoneActivity::Opened { app_name: call_app })
                     } else {
@@ -387,6 +398,7 @@ impl DetectionController {
                     }
                 }
                 MeetingEvent::MicrophoneReleased => {
+                    tracing::info!(recording = busy, "the microphone was released");
                     self.close(&mut state);
                     busy.then_some(MicrophoneActivity::Released)
                 }
@@ -407,6 +419,9 @@ impl DetectionController {
         let was_busy = std::mem::replace(&mut state.busy, busy);
         if busy {
             Self::cancel_reprompt(&mut state);
+            if state.prompt.is_some() {
+                tracing::info!("a recording started; the prompt is taken down");
+            }
             self.close(&mut state);
         } else if was_busy && state.enabled && self.detector.holder().is_some() {
             self.arm_reprompt(&mut state);
@@ -415,6 +430,10 @@ impl DetectionController {
 
     fn arm_reprompt(&self, state: &mut State) {
         Self::cancel_reprompt(state);
+        tracing::info!(
+            after_secs = REPROMPT_AFTER_STOP.as_secs(),
+            "a recording ended while another app holds the microphone; prompting again later"
+        );
         state.reprompts += 1;
         let number = state.reprompts;
         let countdown = Cancel::new();
@@ -442,6 +461,7 @@ impl DetectionController {
             return;
         }
         if let Some(holder) = self.detector.holder() {
+            tracing::info!(app = ?holder.bundle_id, "prompting again after the stop");
             let (app_name, call_app) = self.names(holder.bundle_id.as_deref());
             self.raise(&mut state, app_name, call_app);
         }
@@ -464,7 +484,9 @@ impl DetectionController {
     /// The X of prompt `number` (`None`: whichever is up). Nothing when that
     /// prompt is no longer up.
     pub fn dismissed(&self, number: Option<u64>) {
-        self.answered(number);
+        if let Some(prompt) = self.answered(number) {
+            tracing::info!(prompt = prompt.number, "the prompt was dismissed");
+        }
     }
 
     /// The Record of prompt `number`, as for [`Self::dismissed`]: a call
@@ -472,6 +494,7 @@ impl DetectionController {
     /// recorder refuses a second recording.
     pub fn record(&self, number: Option<u64>) {
         if let Some(prompt) = self.answered(number) {
+            tracing::info!(prompt = prompt.number, "the prompt was answered: record");
             self.recorder.start_call(prompt.call_app.as_deref());
         }
     }
@@ -490,6 +513,7 @@ impl DetectionController {
     fn raise(&self, state: &mut State, app_name: String, call_app: Option<String>) {
         state.raised += 1;
         let number = state.raised;
+        tracing::info!(prompt = number, "the prompt is shown");
         let countdown = Cancel::new();
         self.panel.show(Some(&DetectionPrompt {
             app_name,
@@ -543,6 +567,7 @@ impl DetectionController {
             .as_ref()
             .is_some_and(|prompt| prompt.number == number)
         {
+            tracing::info!(prompt = number, "the prompt timed out");
             self.close(&mut state);
         }
     }
