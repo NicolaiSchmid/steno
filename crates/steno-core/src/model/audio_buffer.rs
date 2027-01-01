@@ -2,13 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::TimeRange;
+use super::{AudioLane, TimeRange};
 
 /// Mono `f32` audio at 16 kHz, the only format speech engines and diarizers
 /// accept. Decoded one lane at a time so at most one buffer is alive.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AudioBuffer16k {
     pub samples: Vec<f32>,
+    /// The capture lane, when known. Only a system lane can carry tap static.
+    pub lane: Option<AudioLane>,
     /// What the decoder could not read and replaced by silence of its length, so
     /// later samples keep their time. None for a clean decode.
     pub damage: AudioDamage,
@@ -54,6 +56,7 @@ impl AudioBuffer16k {
     pub fn new(samples: Vec<f32>) -> Self {
         AudioBuffer16k {
             samples,
+            lane: None,
             damage: AudioDamage::default(),
         }
     }
@@ -88,10 +91,10 @@ impl AudioBuffer16k {
     pub fn slice(&self, range: TimeRange) -> AudioBuffer16k {
         let lower = Self::sample_index(range.lower, false);
         let upper = Self::sample_index(range.upper, true).min(self.samples.len());
-        if lower >= upper {
-            return AudioBuffer16k::default();
+        AudioBuffer16k {
+            lane: self.lane,
+            ..AudioBuffer16k::new(self.samples[lower.min(upper)..upper].to_vec())
         }
-        AudioBuffer16k::new(self.samples[lower..upper].to_vec())
     }
 
     /// The sample index of `seconds`, floored or ceiled, never below zero; NaN is zero.

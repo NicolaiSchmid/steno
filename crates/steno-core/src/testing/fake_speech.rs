@@ -7,13 +7,14 @@ use async_trait::async_trait;
 
 use super::{CallLog, FakeFailure, sample_data};
 use crate::{
-    AudioBuffer16k, BoundaryResult, DiarizationResult, Diarizer, LanguageTag, RawSegment,
-    SpeakerCluster, SpeechEngine, TimeRange, WordTiming,
+    AudioBuffer16k, AudioLane, BoundaryResult, DiarizationResult, Diarizer, LanguageTag,
+    RawSegment, SpeakerCluster, SpeechEngine, TimeRange, WordTiming,
 };
 
 /// One `transcribe` call as the fake saw it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TranscribeCall {
+    pub lane: Option<AudioLane>,
     pub duration: f64,
     pub hint: Option<LanguageTag>,
 }
@@ -140,6 +141,7 @@ impl SpeechEngine for FakeSpeechEngine {
         hint: Option<&LanguageTag>,
     ) -> BoundaryResult<Vec<RawSegment>> {
         self.transcriptions.record(TranscribeCall {
+            lane: audio.lane,
             duration: audio.duration(),
             hint: hint.cloned(),
         });

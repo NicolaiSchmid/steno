@@ -1069,6 +1069,9 @@ async fn the_engine_is_released_after_the_last_lane_before_diarization() {
         [(2, 1)],
         "both lanes, then the release"
     );
+    let calls = engine.transcriptions.entries();
+    assert_eq!(calls[0].lane, Some(AudioLane::Mic));
+    assert_eq!(calls[1].lane, Some(AudioLane::System));
     assert_eq!(engine.preparations.count(), 1);
     assert_eq!(engine.releases.count(), 1);
 }

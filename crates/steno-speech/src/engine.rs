@@ -218,11 +218,12 @@ impl SpeechEngine for OnnxSpeechEngine {
         let loaded = Arc::clone(&self.loaded);
         // One copy of the recording per call, for the blocking thread.
         let samples = audio.samples.clone();
+        let lane = audio.lane;
         let hint = hint.cloned();
         let transcript = blocking(move || {
             let mut guard = loaded.lock().unwrap_or_else(PoisonError::into_inner);
             let transcriber = guard.as_mut().ok_or(SpeechError::NotPrepared)?;
-            transcriber.transcribe(&samples, hint.as_ref())
+            transcriber.transcribe_lane(&samples, lane, hint.as_ref())
         })
         .await??;
         Ok(transcript.segments)

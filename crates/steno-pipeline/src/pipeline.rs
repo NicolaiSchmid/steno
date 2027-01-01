@@ -2759,12 +2759,13 @@ impl ProcessingPipeline {
             // Release the previous lane before decoding the next.
             drop(last.take());
             let decode = decoder.decode(asset, lane);
-            let buffer = if index == 0 {
+            let mut buffer = if index == 0 {
                 self.run(PipelineStage::Decode, 0, meeting_id, decode)
                     .await?
             } else {
                 attributing(PipelineStage::Decode, decode.await)?
             };
+            buffer.lane = Some(lane);
             damage = damage.max(buffer.damage);
             seconds = seconds.max(buffer.duration());
             let lane_hint = hint.clone();

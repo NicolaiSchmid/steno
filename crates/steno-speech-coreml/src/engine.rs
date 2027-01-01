@@ -203,7 +203,10 @@ impl CoreMlParakeetEngine {
         if audio.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(self.transcribe_samples(&audio.samples, hint)?.segments)
+        self.with_transcriber(|t| {
+            Ok(t.transcribe_lane(&audio.samples, audio.lane, hint)?
+                .segments)
+        })
     }
 }
 
