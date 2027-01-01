@@ -17,7 +17,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use steno_core::{AudioBuffer16k, Embedding, LanguageTag, RawSegment, SpeakerCluster, TimeRange};
+use steno_core::{
+    AudioBuffer16k, AudioLane, Embedding, LanguageTag, RawSegment, SpeakerCluster, TimeRange,
+};
 use steno_diarize::models::ModelPaths;
 use steno_diarize::{DiarizerConfig, Pipeline};
 use steno_speech::engine::pipeline_config;
@@ -189,6 +191,7 @@ trait Engine {
     fn transcribe(
         &mut self,
         samples: &[f32],
+        lane: Option<AudioLane>,
         hint: Option<&LanguageTag>,
     ) -> Result<Vec<RawSegment>, String>;
     /// Loads the diarizer's two models, replacing any loaded before.
@@ -246,6 +249,7 @@ impl Engine for OnnxEngine {
     fn transcribe(
         &mut self,
         samples: &[f32],
+        lane: Option<AudioLane>,
         hint: Option<&LanguageTag>,
     ) -> Result<Vec<RawSegment>, String> {
         let transcriber = self
@@ -253,7 +257,7 @@ impl Engine for OnnxEngine {
             .as_mut()
             .ok_or_else(|| "the models are not loaded".to_owned())?;
         transcriber
-            .transcribe(samples, hint)
+            .transcribe_lane(samples, lane, hint)
             .map(|t| t.segments)
             .map_err(|e| e.to_string())
     }
@@ -352,6 +356,7 @@ impl Engine for FakeEngine {
     fn transcribe(
         &mut self,
         samples: &[f32],
+        _lane: Option<AudioLane>,
         hint: Option<&LanguageTag>,
     ) -> Result<Vec<RawSegment>, String> {
         // Left for the diarization or diarizer load it is meant for.
@@ -606,11 +611,12 @@ fn transcribe(
     input: &mut impl io::Read,
     id: u64,
     sample_count: u64,
+    lane: Option<AudioLane>,
     hint: Option<&LanguageTag>,
 ) -> Result<Reply, ExitCode> {
     let samples = protocol::read_samples(input, sample_count)
         .map_err(|error| give_up("unreadable audio", error))?;
-    match engine.transcribe(&samples, hint) {
+    match engine.transcribe(&samples, lane, hint) {
         Ok(segments) => Ok(Reply::Transcript {
             id,
             segments,
@@ -685,8 +691,9 @@ fn answer(
         Request::Transcribe {
             id,
             sample_count,
+            lane,
             hint,
-        } => transcribe(engine, input, id, sample_count, hint.as_ref())?,
+        } => transcribe(engine, input, id, sample_count, lane, hint.as_ref())?,
         Request::LoadDiarizer {
             id,
             segmentation,

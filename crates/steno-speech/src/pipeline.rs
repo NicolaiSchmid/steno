@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use steno_core::{LanguageTag, RawSegment, TimedWord};
+use steno_core::{AudioLane, LanguageTag, RawSegment, TimedWord, signal::Analysis};
 
 use crate::backend::{FRAME_SAMPLES, SAMPLE_RATE, SpeechBackend, sample_count};
 use crate::chunker::{ChunkerConfig, Span, partition};
@@ -159,11 +159,22 @@ impl<B: SpeechBackend> Transcriber<B> {
         samples: &[f32],
         hint: Option<&LanguageTag>,
     ) -> Result<Transcript, SpeechError> {
+        self.transcribe_lane(samples, None, hint)
+    }
+
+    /// As [`Self::transcribe`], dropping broadband static only on a known
+    /// system lane. The lane belongs to this call, even when workers are reused.
+    pub fn transcribe_lane(
+        &mut self,
+        samples: &[f32],
+        lane: Option<AudioLane>,
+        hint: Option<&LanguageTag>,
+    ) -> Result<Transcript, SpeechError> {
         let speech = self.vad.speech_regions(samples)?;
         let spans = partition(samples, &speech, &self.config.chunker);
         let mut stats = DecodeStats::default();
         let (decoded, windows): (Vec<_>, Vec<_>) = self
-            .decode_spans(samples, &spans, &speech, &mut stats)?
+            .decode_spans(samples, lane, &spans, &speech, &mut stats)?
             .into_iter()
             .map(|d| (d.tokens, d.window))
             .unzip();
@@ -228,6 +239,7 @@ impl<B: SpeechBackend> Transcriber<B> {
     fn decode_spans(
         &mut self,
         samples: &[f32],
+        lane: Option<AudioLane>,
         spans: &[Span],
         speech: &[Range<usize>],
         stats: &mut DecodeStats,
@@ -236,7 +248,7 @@ impl<B: SpeechBackend> Transcriber<B> {
             let mut decoder = self.chunk_decoder(0);
             return spans
                 .iter()
-                .map(|span| decoder.decode_span(samples, span, speech, stats))
+                .map(|span| decoder.decode_span(samples, lane, span, speech, stats))
                 .collect();
         }
         let (vocab, config) = (&self.vocab, &self.config);
@@ -266,7 +278,8 @@ impl<B: SpeechBackend> Transcriber<B> {
                             let Some(span) = spans.get(index) else {
                                 break;
                             };
-                            let tokens = decoder.decode_span(samples, span, speech, &mut stats);
+                            let tokens =
+                                decoder.decode_span(samples, lane, span, speech, &mut stats);
                             if tokens.is_err() {
                                 failed.store(true, Ordering::Relaxed);
                             }
@@ -393,6 +406,28 @@ fn own(tokens: &[Token], range: &Range<usize>, vocab: &Vocab) -> Vec<Token> {
     kept
 }
 
+/// At 16 kHz a broken tap can fill the band in bursts separated by quiet
+/// gaps. Count only the loud frames, so silence alone never rejects a span.
+/// System speech and static separated at 70% in the lane health measurements.
+/// Microphones can reach that share even on speech.
+fn is_static(samples: &[f32]) -> bool {
+    const FRAME: usize = SAMPLE_RATE * 30 / 1000;
+    const FLOOR_RMS: f32 = 0.001_778_279_4; // −55 dBFS
+    let mut loud = 0_usize;
+    let mut flat = 0_usize;
+    for chunk in samples.as_chunks::<FRAME>().0 {
+        let mut frame = Analysis::new();
+        frame.add(chunk);
+        if frame.rms() >= FLOOR_RMS {
+            loud += 1;
+            if frame.flatness() > 0.05 {
+                flat += 1;
+            }
+        }
+    }
+    loud > 0 && flat * 10 >= loud * 7
+}
+
 /// One span's decode: the tokens it keeps and the window they came from.
 struct Decoded {
     tokens: Vec<Token>,
@@ -414,12 +449,21 @@ impl<B: SpeechBackend + ?Sized> ChunkDecoder<'_, B> {
     fn decode_span(
         &mut self,
         samples: &[f32],
+        lane: Option<AudioLane>,
         span: &Span,
         speech: &[Range<usize>],
         stats: &mut DecodeStats,
     ) -> Result<Decoded, SpeechError> {
-        let mut tokens = self.decode_range(samples, span.window.clone(), stats)?;
         let window = span.window.clone();
+        // Keep the slot for the join, but never retry rejected static with
+        // a wider window that can bring the noise words back.
+        if lane == Some(AudioLane::System) && is_static(&samples[window.clone()]) {
+            return Ok(Decoded {
+                tokens: Vec::new(),
+                window,
+            });
+        }
+        let mut tokens = self.decode_range(samples, window.clone(), stats)?;
         let judged = self.judged_as_before(span, speech);
         if span.chunk && self.looks_empty(&tokens, speech, &window) {
             let recovered = self.recover(samples, span, tokens, stats)?;
@@ -860,6 +904,50 @@ mod tests {
         let mut backends = backends.into_iter();
         let first = backends.next().expect("one backend at least");
         Transcriber::new(first, vocab, Box::new(vad), tagger, config).with_more_workers(backends)
+    }
+
+    #[test]
+    fn only_loud_frames_count_toward_the_static_share() {
+        use steno_core::testing::signals::{vowel, white_noise};
+
+        let mut samples = white_noise(480 * 20, 0.0005, 1);
+        assert!(!is_static(&samples));
+        samples.extend(vowel(480 * 3, 16_000.0, 0.05));
+        samples.extend(white_noise(480 * 6, 0.01, 2));
+        assert!(!is_static(&samples));
+        samples.extend(white_noise(480, 0.01, 3));
+        assert!(is_static(&samples));
+        samples.extend(vowel(480 * 4, 16_000.0, 0.05));
+        assert!(!is_static(&samples));
+    }
+
+    #[test]
+    fn only_the_system_lane_skips_static_before_decode_and_recovery() {
+        let samples = steno_core::testing::signals::white_noise(SAMPLE_RATE, 0.005, 7);
+        let mut config = PipelineConfig::default();
+        config.recovery.min_speech_seconds = 0.1;
+        let mut t = transcriber(config, 0);
+        let system = t
+            .transcribe_lane(&samples, Some(AudioLane::System), None)
+            .unwrap();
+        assert_eq!(system.spans.len(), 1);
+        assert_eq!(system.windows, [system.spans[0].window.clone()]);
+        assert!(system.words.is_empty());
+        assert_eq!(t.backend().windows.load(Ordering::SeqCst), 0);
+
+        let plain = t.transcribe(&samples, None).unwrap();
+        assert!(!plain.words.is_empty());
+        for lane in [AudioLane::Mic, AudioLane::Mixed] {
+            assert_eq!(
+                t.transcribe_lane(&samples, Some(lane), None).unwrap(),
+                plain
+            );
+        }
+        let reply = audio(0.5, 1, &[5, 6]);
+        let kept = t
+            .transcribe_lane(&reply, Some(AudioLane::System), None)
+            .unwrap();
+        assert_eq!(kept.text(), "w5 w6");
     }
 
     fn overlay(samples: &mut [f32], other: &[f32]) {

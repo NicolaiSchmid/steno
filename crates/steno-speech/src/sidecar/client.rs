@@ -1043,6 +1043,7 @@ impl SpeechEngine for SidecarSpeechEngine {
         let sample_count = audio.samples.len() as u64;
         let timeout = shared.config.transcribe_timeout(audio.duration());
         let payload = protocol::encode_samples(&audio.samples);
+        let lane = audio.lane;
         let hint = hint.cloned();
         let segments = blocking(move || {
             let mut slot = shared.lock();
@@ -1052,6 +1053,7 @@ impl SpeechEngine for SidecarSpeechEngine {
                 |id| Request::Transcribe {
                     id,
                     sample_count,
+                    lane,
                     hint,
                 },
                 payload,

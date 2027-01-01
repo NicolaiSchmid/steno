@@ -242,6 +242,7 @@ fn a_child_says_once_that_its_encoder_fell_back_to_the_cpu() {
         let request = Request::Transcribe {
             id,
             sample_count: samples.len() as u64,
+            lane: None,
             hint: None,
         };
         protocol::write_frame(&mut stdin, &request, &protocol::encode_samples(&samples)).unwrap();
@@ -568,6 +569,7 @@ fn a_busy_child_exits_when_its_parent_goes_away() {
         &Request::Transcribe {
             id: 1,
             sample_count: samples.len() as u64,
+            lane: None,
             hint: None,
         },
         &protocol::encode_samples(&samples),
@@ -600,6 +602,7 @@ fn the_signals_that_end_the_app_leave_a_request_in_the_child_answered() {
         &Request::Transcribe {
             id: 1,
             sample_count: samples.len() as u64,
+            lane: None,
             hint: None,
         },
         &protocol::encode_samples(&samples),
@@ -844,6 +847,7 @@ fn a_child_that_cannot_read_a_request_says_so_and_exits_with_status_2() {
             let request = Request::Transcribe {
                 id: 1,
                 sample_count: 1000,
+                lane: None,
                 hint: None,
             };
             let payload = protocol::encode_samples(&[0.25; 100]);

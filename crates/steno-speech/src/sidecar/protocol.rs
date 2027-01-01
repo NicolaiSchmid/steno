@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use steno_core::{Embedding, LanguageTag, RawSegment, SpeakerCluster, TimeRange};
+use steno_core::{AudioLane, Embedding, LanguageTag, RawSegment, SpeakerCluster, TimeRange};
 use thiserror::Error;
 
 use crate::onnx::EncoderProvider;
@@ -72,6 +72,8 @@ pub enum Request {
         sample_count: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hint: Option<LanguageTag>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<AudioLane>,
     },
     /// Load the diarizer's two models from these files, which the parent
     /// installed; the child never downloads. Independent of [`Request::Load`].
@@ -398,11 +400,13 @@ mod tests {
             Request::Transcribe {
                 id: 3,
                 sample_count: 3,
+                lane: Some(AudioLane::System),
                 hint: Some(LanguageTag::from("de")),
             },
             Request::Transcribe {
                 id: 4,
                 sample_count: 0,
+                lane: None,
                 hint: None,
             },
             Request::LoadDiarizer {
@@ -576,6 +580,7 @@ mod tests {
             &Request::Transcribe {
                 id: 9,
                 sample_count: 16_000,
+                lane: None,
                 hint: Some(LanguageTag::from("en")),
             },
             &[],
@@ -766,6 +771,7 @@ mod tests {
         let request = Request::Transcribe {
             id: 1,
             sample_count: u64::MAX,
+            lane: None,
             hint: None,
         };
         assert_eq!(request.payload_bytes(), u64::MAX);

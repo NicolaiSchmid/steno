@@ -82,6 +82,7 @@ fn a_real_frame_still_reads_whole() {
     let request = Request::Transcribe {
         id: 7,
         sample_count: samples.len() as u64,
+        lane: None,
         hint: None,
     };
     let mut wire = Vec::new();
