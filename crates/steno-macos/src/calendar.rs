@@ -133,6 +133,11 @@ pub struct Event {
     pub end: Option<f64>,
     pub is_all_day: bool,
     pub participants: Vec<Participant>,
+    /// `URL`, `location` and `notes`, the fields a video call's link sits
+    /// in; the user's data, which Steno never logs.
+    pub url: Option<String>,
+    pub location: Option<String>,
+    pub notes: Option<String>,
 }
 
 /// Every event of every calendar that overlaps `start..end` (seconds since
@@ -178,7 +183,8 @@ fn read_event(event: &EKEvent) -> Event {
     // build). Each selector is a property `EKEvent.h` (or `EKCalendarItem.h`,
     // its superclass) declares, and each Rust type is the property's:
     // `eventIdentifier` and `title` are `NSString *`, `startDate` and
-    // `endDate` `NSDate *`, `attendees` `NSArray<EKParticipant *> *`, all
+    // `endDate` `NSDate *`, `attendees` `NSArray<EKParticipant *> *`,
+    // `URL` `NSURL *`, `location` and `notes` `NSString *`, all
     // object returns retained by `Retained`. Each is read as optional:
     // the headers mark them `null_unspecified`, `null_resettable` or
     // `nullable`, and a `nil` read as non-optional would panic. `isAllDay`
@@ -190,6 +196,9 @@ fn read_event(event: &EKEvent) -> Event {
         let end: Option<Retained<NSDate>> = msg_send![event, endDate];
         let attendees: Option<Retained<objc2_foundation::NSArray<EKParticipant>>> =
             msg_send![event, attendees];
+        let url: Option<Retained<NSURL>> = msg_send![event, URL];
+        let location: Option<Retained<NSString>> = msg_send![event, location];
+        let notes: Option<Retained<NSString>> = msg_send![event, notes];
         Event {
             id: id.map(|id| id.to_string()),
             title: title.map(|title| title.to_string()),
@@ -199,6 +208,11 @@ fn read_event(event: &EKEvent) -> Event {
             participants: attendees
                 .map(|attendees| attendees.iter().map(|one| read_participant(&one)).collect())
                 .unwrap_or_default(),
+            url: url
+                .and_then(|url| url.absoluteString())
+                .map(|url| url.to_string()),
+            location: location.map(|location| location.to_string()),
+            notes: notes.map(|notes| notes.to_string()),
         }
     }
 }

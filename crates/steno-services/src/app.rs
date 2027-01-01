@@ -755,7 +755,6 @@ pub fn build_with_import(
         withheld_api_key,
         june: Some(Arc::new(crate::june::HostJune {
             sync: june.clone(),
-            store: store.clone(),
             opener: options.opener.clone(),
         })),
     };
@@ -2158,6 +2157,7 @@ mod tests {
                     email: None,
                     is_current_user: false,
                 }],
+                has_video_link: false,
             }]);
         let app = build(AppOptions {
             calendar: Some(calendar.clone()),
@@ -2212,6 +2212,7 @@ mod tests {
                 start: now - chrono::TimeDelta::minutes(1),
                 end: now + chrono::TimeDelta::minutes(30),
                 attendees: Vec::new(),
+                has_video_link: true,
             }]);
         let app = build(AppOptions {
             permissions: Some(shells.clone() as Arc<dyn Permissions>),

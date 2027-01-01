@@ -82,6 +82,10 @@ impl Calendar for EventKitCalendar {
                         )
                     })
                     .collect();
+                let has_video_link = [&event.url, &event.location, &event.notes]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| mentions_video_link(text));
                 timed_event(
                     event.id,
                     event.title,
@@ -89,6 +93,7 @@ impl Calendar for EventKitCalendar {
                     event.end.and_then(from_seconds),
                     event.is_all_day,
                     attendees,
+                    has_video_link,
                 )
             })
             .collect();
@@ -173,6 +178,37 @@ fn is_line_break(c: char) -> bool {
     )
 }
 
+/// The hosts of the video call services whose links calendars carry.
+const VIDEO_HOSTS: &[&str] = &[
+    "zoom.us",
+    "zoom.com",
+    "zoomgov.com",
+    "meet.google.com",
+    "teams.microsoft.com",
+    "teams.microsoft.us",
+    "teams.live.com",
+    "webex.com",
+    "whereby.com",
+    "meet.jit.si",
+    "facetime.apple.com",
+    "gotomeeting.com",
+    "meet.goto.com",
+];
+
+/// Whether `text`, an event's link, location or notes, holds a link to a
+/// video call: one of [`VIDEO_HOSTS`] not followed by a letter or digit, so
+/// `zoom.usage` is none while a link wrapped by a mail scanner (`%2F` for the
+/// slash) still counts.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mentions_video_link(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    VIDEO_HOSTS.iter().any(|host| {
+        text.match_indices(host).any(|(at, _)| {
+            !text[at + host.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+        })
+    })
+}
+
 /// The event Steno keeps of an `EventKit` event: a timed event with an
 /// identifier, a start and an end; a missing title is empty.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -183,6 +219,7 @@ pub(crate) fn timed_event(
     end: Option<DateTime<Utc>>,
     is_all_day: bool,
     attendees: Vec<CalendarAttendee>,
+    has_video_link: bool,
 ) -> Option<CalendarEvent> {
     if is_all_day {
         return None;
@@ -193,6 +230,7 @@ pub(crate) fn timed_event(
         start: start?,
         end: end?,
         attendees,
+        has_video_link,
     })
 }
 
@@ -438,6 +476,7 @@ mod tests {
             start: now() + TimeDelta::seconds(start),
             end: now() + TimeDelta::seconds(end),
             attendees: Vec::new(),
+            has_video_link: true,
         }
     }
 
@@ -507,15 +546,48 @@ mod tests {
         let start = Some(now());
         let end = Some(now() + TimeDelta::hours(1));
         let id = || Some("event".to_owned());
-        let kept = timed_event(id(), None, start, end, false, Vec::new()).unwrap();
+        let kept = timed_event(id(), None, start, end, false, Vec::new(), false).unwrap();
         assert_eq!(kept.title, "", "a missing title is empty");
-        assert_eq!(timed_event(id(), None, start, end, true, Vec::new()), None);
-        assert_eq!(timed_event(None, None, start, end, false, Vec::new()), None);
-        assert_eq!(timed_event(id(), None, None, end, false, Vec::new()), None);
         assert_eq!(
-            timed_event(id(), None, start, None, false, Vec::new()),
+            timed_event(id(), None, start, end, true, Vec::new(), false),
             None
         );
+        assert_eq!(
+            timed_event(None, None, start, end, false, Vec::new(), false),
+            None
+        );
+        assert_eq!(
+            timed_event(id(), None, None, end, false, Vec::new(), false),
+            None
+        );
+        assert_eq!(
+            timed_event(id(), None, start, None, false, Vec::new(), false),
+            None
+        );
+    }
+
+    /// Links of the common video services count, in any case, wherever in
+    /// the text they sit; other links do not.
+    #[test]
+    fn video_links_are_recognised() {
+        for text in [
+            "https://us02web.zoom.us/j/123",
+            "Join: https://meet.google.com/abc-defg-hij",
+            "Microsoft Teams Meeting\nhttps://teams.microsoft.com/l/meetup-join/x",
+            "HTTPS://Example.Webex.com/meet/someone",
+            "https://safelinks.example/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join",
+            "https://agency.zoomgov.com/j/1",
+        ] {
+            assert!(mentions_video_link(text), "{text}");
+        }
+        for text in [
+            "Room 4.12",
+            "https://example.com/agenda",
+            "zoom.usage notes",
+            "",
+        ] {
+            assert!(!mentions_video_link(text), "{text}");
+        }
     }
 
     /// The local day runs from midnight to midnight in the zone, so an

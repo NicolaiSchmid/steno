@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use steno_core::protocols::BoundaryResult;
-use steno_core::{Destination, Person, SecretStore, Settings, Store};
+use steno_core::{Destination, SecretStore, Settings, Store};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -22,7 +22,6 @@ use crate::loopback::Loopback;
 use crate::session::{Session, TokenSource};
 use crate::state::SharedState;
 use crate::transport::{Account, CallError, ConvexTransport, DeviceInfo, JuneApi};
-use crate::wire::{Consent, ConsentKind};
 
 /// How long sign-out waits for the loop's step under way before it drops
 /// it.
@@ -45,21 +44,6 @@ pub struct JuneStatus {
     pub sync: SyncStatus,
     /// The deployment signed in to.
     pub deployment: Option<String>,
-    /// Moves whenever a consent or a profile's sync state changes, so the
-    /// settings reload the voice rows the loop changed in the background.
-    pub profiles_fingerprint: u64,
-}
-
-/// One person with a voice, for the consent question.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VoiceProfileRow {
-    pub person_id: Uuid,
-    pub display_name: String,
-    /// The person is "me".
-    pub is_self: bool,
-    pub consent: Option<Consent>,
-    /// June has this profile (it went up or came down).
-    pub in_june: bool,
 }
 
 struct Running {
@@ -518,13 +502,6 @@ impl JuneSync {
                 .map(|running| running.link.status())
                 .unwrap_or_default(),
             deployment: settings.and_then(|settings| settings.june.map(|june| june.convex_url)),
-            profiles_fingerprint: self.state.read(|state| {
-                use std::hash::{Hash as _, Hasher as _};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                state.profiles.hash(&mut hasher);
-                state.profiles_deleted_here.hash(&mut hasher);
-                hasher.finish()
-            }),
         }
     }
 
@@ -542,46 +519,6 @@ impl JuneSync {
                 }
             });
         }
-    }
-
-    /// Records or withdraws a person's consent; see [`Link::set_consent`].
-    pub fn set_consent(&self, person_id: Uuid, kind: Option<ConsentKind>) {
-        if let Some(running) = self.running().as_ref() {
-            running.link.set_consent(person_id, kind);
-        } else {
-            tracing::info!("consent ignored outside June mode");
-        }
-    }
-
-    /// The persons with a voice and their consent, "me" first, then by
-    /// name.
-    pub fn voice_profiles(
-        &self,
-        persons: &[Person],
-        self_id: Option<Uuid>,
-    ) -> Vec<VoiceProfileRow> {
-        let profiles = self.state.read(|state| state.profiles.clone());
-        let mut rows: Vec<VoiceProfileRow> = persons
-            .iter()
-            .filter(|person| person.embedding.is_some())
-            .map(|person| {
-                let profile = profiles.get(&person.id);
-                VoiceProfileRow {
-                    person_id: person.id,
-                    display_name: person.display_name.clone(),
-                    is_self: Some(person.id) == self_id,
-                    consent: profile.and_then(|profile| profile.consent.clone()),
-                    in_june: profile.is_some_and(|profile| profile.revision.is_some()),
-                }
-            })
-            .collect();
-        rows.sort_by(|left, right| {
-            right
-                .is_self
-                .cmp(&left.is_self)
-                .then_with(|| left.display_name.cmp(&right.display_name))
-        });
-        rows
     }
 
     /// The runtime the loop runs on, for callers that block on a call.

@@ -50,6 +50,8 @@ cc.workspace = true
 # The integration tests hold an outage (`hold_outages`) or a sync
 # (`HeldSyncs`).
 steno-audio = { path = ".", features = ["test-support"] }
+# The synthetic noise and voice of the system lane's health check.
+steno-core = { path = "../steno-core", features = ["testing"] }
 tempfile.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
