@@ -27,7 +27,8 @@ pub struct SyntheticEcho {
     pub gain: f64,
 }
 
-/// One synthetic lane: a sine, optionally plus an echo of another lane.
+/// One synthetic lane: a sine or white noise, optionally plus an echo of
+/// another lane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SyntheticLane {
     /// Hertz; 0 at amplitude 0 is silence.
@@ -36,6 +37,8 @@ pub struct SyntheticLane {
     pub amplitude: f64,
     /// An echo of another lane mixed in.
     pub echo: Option<SyntheticEcho>,
+    /// White noise, uniform within `amplitude`, in place of the sine.
+    pub noise: bool,
 }
 
 impl SyntheticLane {
@@ -44,6 +47,7 @@ impl SyntheticLane {
         frequency: 0.0,
         amplitude: 0.0,
         echo: None,
+        noise: false,
     };
 
     /// A tone at amplitude 0.5.
@@ -53,6 +57,7 @@ impl SyntheticLane {
             frequency,
             amplitude: 0.5,
             echo: None,
+            noise: false,
         }
     }
 
@@ -63,6 +68,18 @@ impl SyntheticLane {
             frequency,
             amplitude,
             echo: None,
+            noise: false,
+        }
+    }
+
+    /// White noise peaking at `amplitude`: a system tap gone bad.
+    #[must_use]
+    pub fn noise(amplitude: f64) -> Self {
+        Self {
+            frequency: 0.0,
+            amplitude,
+            echo: None,
+            noise: true,
         }
     }
 
@@ -675,6 +692,8 @@ struct LaneState {
     echo_lane: Option<usize>,
     echo_delay_samples: usize,
     echo_gain: f32,
+    /// The xorshift state of a noise lane; `None` for a sine.
+    noise: Option<u64>,
 }
 
 impl Generator {
@@ -700,6 +719,7 @@ impl Generator {
                     echo_delay_samples: (signal.echo.map_or(0.0, |e| e.delay) * rate).round()
                         as usize,
                     echo_gain: signal.echo.map_or(0.0, |e| e.gain) as f32,
+                    noise: signal.noise.then_some(0x9e37_79b9_7f4a_7c15),
                 }
             })
             .collect();
@@ -731,6 +751,15 @@ impl Generator {
         AudioFixtures::sine(phase) as f32
     }
 
+    /// The next of `state`'s xorshift draws, uniform in `-1..1`.
+    #[inline(always)]
+    fn uniform(state: &mut u64) -> f32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+    }
+
     /// Writes `frames` samples per lane; echoes are silent until their
     /// delay has elapsed.
     fn fill(&mut self, frames: usize) {
@@ -740,7 +769,11 @@ impl Generator {
         for lane in 0..self.states.len() {
             let mut state = self.states[lane];
             for index in 0..frames {
-                let mut value = state.amplitude * Self::sine(state.phase);
+                let mut value = state.amplitude
+                    * match state.noise.as_mut() {
+                        Some(noise) => Self::uniform(noise),
+                        None => Self::sine(state.phase),
+                    };
                 if let Some(echo_lane) = state.echo_lane
                     && self.position + index >= state.echo_delay_samples
                 {

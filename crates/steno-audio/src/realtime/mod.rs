@@ -6,6 +6,7 @@
 
 pub mod first_callback;
 pub mod io_proc;
+pub mod lane_health;
 pub mod level_meter;
 pub mod missed;
 pub mod processing;
@@ -23,6 +24,7 @@ pub use io_proc::{
 };
 #[cfg(target_os = "macos")]
 pub use io_proc::{MAX_BUFFERS, silence_output};
+pub use lane_health::{LaneHealth, NoiseAction, NoiseResponse};
 pub use level_meter::{LevelMeter, LevelSlot};
 pub use missed::{CycleClock, MISSED_FILL_LIMIT, Missed, Ratio};
 pub use processing::{ProcessingConfiguration, ProcessingThread};

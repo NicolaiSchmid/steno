@@ -82,6 +82,9 @@ pub fn notice_line(notice: &CaptureNotice) -> String {
             )
         }
         CaptureNotice::Delivering => "audio is arriving again".to_owned(),
+        CaptureNotice::SystemLaneNoisy => {
+            "the system audio still sounds like noise after a restart".to_owned()
+        }
         CaptureNotice::DeviceResumed {
             attempt,
             gap_seconds,
@@ -102,6 +105,7 @@ fn reason_words(reason: DeviceChangeReason) -> &'static str {
         DeviceChangeReason::DeliveryStalled => "no audio arrives from the devices",
         DeviceChangeReason::AudioServiceRestarted => "the audio service restarted",
         DeviceChangeReason::ChosenInputRecheck => "the chosen microphone is back",
+        DeviceChangeReason::SystemLaneNoise => "the system audio sounds like noise",
     }
 }
 

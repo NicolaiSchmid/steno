@@ -1881,6 +1881,96 @@ fn a_stall_past_the_timeout_rebuilds_and_fills_the_gap() {
     );
 }
 
+/// Ticks the watch thread until a notice comes, waiting a little between
+/// ticks so the processing thread drains what the backend delivered; fewer
+/// ticks than make a stall.
+fn tick_until_a_notice(clock: &ManualClock, notices: &Receiver<CaptureNotice>) -> CaptureNotice {
+    let ticks = CaptureSession::STALL_TIMEOUT.as_millis()
+        / CaptureSession::STALL_CHECK_INTERVAL.as_millis();
+    for _ in 1..ticks {
+        advance_watch(clock, CaptureSession::STALL_CHECK_INTERVAL);
+        if let Ok(notice) = notices.recv_timeout(Duration::from_millis(50)) {
+            return notice;
+        }
+    }
+    panic!("no notice within {ticks} ticks");
+}
+
+/// A system lane of steady broadband noise is restarted once; when the
+/// restarted lane is noise too, the session warns, once, and records on.
+#[test]
+fn a_noisy_system_lane_is_restarted_once_then_warned_about() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock::new());
+    let seconds = 25.0;
+    let signals = BTreeMap::from([
+        (AudioLane::Mic, SyntheticLane::SILENCE),
+        (AudioLane::System, SyntheticLane::noise(0.05)),
+    ]);
+    let backend = Arc::new(SyntheticCaptureBackend::new(
+        SyntheticOptions::signals(signals, seconds).delivers_continuously(true),
+    ));
+    let session = CaptureSession::with_backend(
+        configuration(CaptureMode::Call, directory.path(), false),
+        backend.clone(),
+        passthrough(),
+        3_000,
+        clock.clone(),
+    )
+    .unwrap();
+    let notices = session.notices();
+    session.start(Uuid::new_v4()).unwrap();
+    backend.wait_until_finished();
+    assert_eq!(
+        tick_until_a_notice(&clock, &notices),
+        CaptureNotice::DeviceChanged(DeviceChangeReason::SystemLaneNoise)
+    );
+    assert!(matches!(
+        recv(&notices),
+        CaptureNotice::DeviceResumed { attempt: 1, .. }
+    ));
+    backend.wait_until_finished();
+    assert_eq!(
+        tick_until_a_notice(&clock, &notices),
+        CaptureNotice::SystemLaneNoisy
+    );
+    assert!(matches!(session.state(), CaptureState::Recording { .. }));
+    let result = session.stop().unwrap();
+    assert_eq!(backend.starts(), 2, "restarted once");
+    assert_eq!(result.statistics.device_changes, 1);
+    assert!(!result.statistics.system_lane_silent);
+}
+
+/// A system lane that carries a tone, its power in one band as a voice's
+/// is in its formants, is never taken for noise.
+#[test]
+fn a_tone_on_the_system_lane_is_not_noise() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock::new());
+    let backend = Arc::new(SyntheticCaptureBackend::new(
+        tones(&call(), 25.0).delivers_continuously(true),
+    ));
+    let session = CaptureSession::with_backend(
+        configuration(CaptureMode::Call, directory.path(), false),
+        backend.clone(),
+        passthrough(),
+        3_000,
+        clock.clone(),
+    )
+    .unwrap();
+    let notices = session.notices();
+    session.start(Uuid::new_v4()).unwrap();
+    backend.wait_until_finished();
+    for _ in 0..5 {
+        advance_watch(&clock, CaptureSession::STALL_CHECK_INTERVAL);
+        settle();
+    }
+    assert_no_notice(&notices, "no restart");
+    let result = session.stop().unwrap();
+    assert_eq!(backend.starts(), 1);
+    assert_eq!(result.statistics.device_changes, 0);
+}
+
 /// A stall shorter than `STALL_TIMEOUT` costs no rebuild.
 #[test]
 fn a_short_stall_rebuilds_nothing() {
