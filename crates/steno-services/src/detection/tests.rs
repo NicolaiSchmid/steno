@@ -539,10 +539,11 @@ fn a_call_already_under_way_at_launch_prompts() {
 }
 
 /// The prompt's Record starts a call recording for Zoom; a Stop while Zoom
-/// still holds the microphone prompts no more, and a microphone released
-/// and opened again does.
+/// still holds the microphone prompts not at once but a minute later (the
+/// next call in an app that never let go of it), a dismissal of that sticks,
+/// and a microphone released and opened again prompts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_prompt_records_the_call_and_a_stop_during_it_does_not_prompt_again() {
+async fn a_stop_while_the_call_app_holds_the_microphone_prompts_again_a_minute_later() {
     let capture = synthetic_recorder();
     let harness = harness_over_capture(&capture);
     harness.controller.set_enabled(true);
@@ -563,6 +564,10 @@ async fn the_prompt_records_the_call_and_a_stop_during_it_does_not_prompt_again(
 
     // A second Record, a stale click, starts nothing more.
     record(&harness, Some(1));
+    assert!(
+        harness.clock.wait_for_sleepers(1),
+        "the prompt's countdown ended"
+    );
     capture.stop();
     assert_eq!(
         capture.store.meetings(10, 0).unwrap().len(),
@@ -570,11 +575,36 @@ async fn the_prompt_records_the_call_and_a_stop_during_it_does_not_prompt_again(
         "one recording"
     );
 
-    // Five polls and more than a debounce with Zoom still on the line.
+    // Five polls and more than a debounce with Zoom still on the line: the
+    // poll and the countdown to the prompt again.
     for _ in 0..5 {
-        advance(&harness, 1, 1.0);
+        advance(&harness, 2, 1.0);
     }
-    assert_eq!(harness.panel.shown().len(), 1, "no second prompt");
+    assert_eq!(
+        harness.panel.shown().len(),
+        1,
+        "no second prompt right after the stop"
+    );
+    advance(&harness, 2, 54.5);
+    assert!(
+        harness.controller.state().reprompt.is_some(),
+        "not before the minute"
+    );
+    advance(&harness, 2, 0.5);
+    harness
+        .panel
+        .wait_until("the next call in Zoom prompts", |shown| {
+            shown.last() == Some(&Some(prompt("us.zoom.xos", 2)))
+        });
+    harness.controller.dismissed(Some(2));
+    for _ in 0..5 {
+        advance(&harness, 1, 30.0);
+    }
+    assert_eq!(
+        harness.panel.shown().len(),
+        2,
+        "a dismissed prompt stays down while Zoom holds the microphone"
+    );
 
     harness.activity.set(Vec::new());
     advance(&harness, 2, 2.0);
@@ -589,8 +619,68 @@ async fn the_prompt_records_the_call_and_a_stop_during_it_does_not_prompt_again(
     harness
         .panel
         .wait_until("a microphone opened anew prompts again", |shown| {
-            shown.len() == 2
+            shown.len() == 3
         });
+}
+
+/// A call app that lets go of the microphone within the minute after the
+/// stop prompts nothing more until it opens it again, and then once; a
+/// recording that ends with the microphone free arms nothing.
+#[test]
+fn a_release_after_the_stop_cancels_the_prompt_again() {
+    let harness = harness();
+    harness.controller.set_enabled(true);
+    advance(&harness, 1, 0.5);
+    // A recording from the main window, Zoom joining it.
+    harness.recorder.busy.store(true, Ordering::SeqCst);
+    harness.controller.recorder_changed();
+    harness.activity.set(vec![zoom()]);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while harness.recorder.activity().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "Zoom's opening");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    harness.recorder.busy.store(false, Ordering::SeqCst);
+    harness.controller.recorder_changed();
+    // The poll and the countdown to the prompt again; Zoom lets go.
+    advance(&harness, 2, 10.0);
+    harness.activity.set(Vec::new());
+    advance(&harness, 3, 2.0);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while harness.controller.state().reprompt.is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the release ended the countdown"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(harness.panel.shown(), []);
+
+    harness.activity.set(vec![zoom()]);
+    harness
+        .panel
+        .wait_until("Zoom opening again prompts", |shown| {
+            shown == [Some(prompt("us.zoom.xos", 1))]
+        });
+    harness.controller.dismissed(Some(1));
+    assert!(harness.clock.wait_for_sleepers(1), "the dismissal");
+
+    // A recording that ends once Zoom let go arms nothing.
+    harness.recorder.busy.store(true, Ordering::SeqCst);
+    harness.controller.recorder_changed();
+    harness.activity.set(Vec::new());
+    advance(&harness, 2, 2.0);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while harness.recorder.activity().last() != Some(&MicrophoneActivity::Released) {
+        assert!(std::time::Instant::now() < deadline, "the release");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    harness.recorder.busy.store(false, Ordering::SeqCst);
+    harness.controller.recorder_changed();
+    assert!(
+        harness.controller.state().reprompt.is_none(),
+        "nothing armed"
+    );
 }
 
 /// A recording started from the main window takes the prompt down, and a

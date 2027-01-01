@@ -3,6 +3,12 @@
 //! shell's [`PromptPanel`] while detection is on and nothing records;
 //! while a recording is busy they feed the recorder's auto-stop instead.
 //! The detector keeps running through Steno's own recordings.
+//!
+//! The detector reports only edges, so a call app that keeps the
+//! microphone open past a recording's stop would never prompt again. A
+//! recording that ends while another app still holds the microphone
+//! therefore prompts once more after [`REPROMPT_AFTER_STOP`], unless the
+//! microphone was released, opened or a recording started meanwhile.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -20,6 +26,10 @@ use crate::recorder::CaptureRecorder;
 
 /// How long a prompt stays up unanswered.
 pub const PROMPT_SECONDS: u64 = 60;
+
+/// How long after a stop the prompt comes again for an app that still holds
+/// the microphone: past the call just stopped, before the next one.
+pub const REPROMPT_AFTER_STOP: Duration = Duration::from_secs(60);
 
 /// How often [`DetectionController::run`] reads the setting again and
 /// retries a detector that did not start.
@@ -167,6 +177,12 @@ struct State {
     running: Option<Cancel>,
     /// [`DetectionController::stop`] ran: detection stays off.
     stopped: bool,
+    /// The recorder was busy at the last [`DetectionController::recorder_changed`].
+    busy: bool,
+    /// The prompt armed by a stop ([`REPROMPT_AFTER_STOP`]): its number and
+    /// its countdown.
+    reprompt: Option<(u64, Cancel)>,
+    reprompts: u64,
 }
 
 /// The meeting detection controller; see the module doc.
@@ -297,6 +313,7 @@ impl DetectionController {
             state.enabled = enabled;
             if !enabled {
                 self.close(&mut state);
+                Self::cancel_reprompt(&mut state);
             }
             enabled
         };
@@ -355,10 +372,11 @@ impl DetectionController {
             // Read under the lock: a recording that starts meanwhile closes what this
             // raised in `recorder_changed`.
             let busy = self.recorder.is_busy();
+            // A fresh edge supersedes the prompt a stop armed.
+            Self::cancel_reprompt(&mut state);
             match event {
                 MeetingEvent::MicrophoneOpened { bundle_id, .. } => {
-                    let app_name = (self.app_names)(bundle_id.as_deref());
-                    let call_app = bundle_id.is_some().then(|| app_name.clone());
+                    let (app_name, call_app) = self.names(bundle_id.as_deref());
                     if busy {
                         Some(MicrophoneActivity::Opened { app_name: call_app })
                     } else {
@@ -380,12 +398,67 @@ impl DetectionController {
         }
     }
 
-    /// The recorder changed: a recording starting takes the prompt down.
+    /// The recorder changed: a recording starting takes the prompt down, and
+    /// one ending while another app holds the microphone arms the prompt
+    /// [`REPROMPT_AFTER_STOP`] later (see the module doc).
     pub fn recorder_changed(&self) {
         let mut state = self.state();
-        if state.prompt.is_some() && self.recorder.is_busy() {
+        let busy = self.recorder.is_busy();
+        let was_busy = std::mem::replace(&mut state.busy, busy);
+        if busy {
+            Self::cancel_reprompt(&mut state);
             self.close(&mut state);
+        } else if was_busy && state.enabled && self.detector.holder().is_some() {
+            self.arm_reprompt(&mut state);
         }
+    }
+
+    fn arm_reprompt(&self, state: &mut State) {
+        Self::cancel_reprompt(state);
+        state.reprompts += 1;
+        let number = state.reprompts;
+        let countdown = Cancel::new();
+        state.reprompt = Some((number, countdown.clone()));
+        let spawned = self.after(
+            REPROMPT_AFTER_STOP,
+            countdown,
+            "steno-reprompt",
+            move |this| {
+                this.reprompt(number);
+            },
+        );
+        if let Err(error) = spawned {
+            tracing::error!(%error, "the prompt after a stop cannot count down");
+            state.reprompt = None;
+        }
+    }
+
+    /// The countdown a stop armed ran out: the prompt for the app that still
+    /// holds the microphone, as for an opening.
+    fn reprompt(&self, number: u64) {
+        let mut state = self.state();
+        let armed = state.reprompt.take_if(|(armed, _)| *armed == number);
+        if armed.is_none() || !state.enabled || state.prompt.is_some() || self.recorder.is_busy() {
+            return;
+        }
+        if let Some(holder) = self.detector.holder() {
+            let (app_name, call_app) = self.names(holder.bundle_id.as_deref());
+            self.raise(&mut state, app_name, call_app);
+        }
+    }
+
+    fn cancel_reprompt(state: &mut State) {
+        if let Some((_, countdown)) = state.reprompt.take() {
+            countdown.cancel();
+        }
+    }
+
+    /// The prompt's name for `bundle_id`, and the app a recording from it is
+    /// attributed to.
+    fn names(&self, bundle_id: Option<&str>) -> (String, Option<String>) {
+        let app_name = (self.app_names)(bundle_id);
+        let call_app = bundle_id.is_some().then(|| app_name.clone());
+        (app_name, call_app)
     }
 
     /// The X of prompt `number` (`None`: whichever is up). Nothing when that
@@ -428,20 +501,38 @@ impl DetectionController {
             call_app,
             countdown: countdown.clone(),
         });
-        let (clock, this) = (self.clock.clone(), self.this.clone());
-        let spawned = std::thread::Builder::new()
-            .name("steno-prompt".into())
-            .spawn(move || {
-                if clock.sleep(Duration::from_secs(PROMPT_SECONDS), &countdown)
-                    && let Some(controller) = this.upgrade()
-                {
-                    controller.timed_out(number);
-                }
-            });
+        let spawned = self.after(
+            Duration::from_secs(PROMPT_SECONDS),
+            countdown,
+            "steno-prompt",
+            move |this| this.timed_out(number),
+        );
         if let Err(error) = spawned {
             tracing::error!(%error, "the prompt cannot count down; it is taken down");
             self.close(state);
         }
+    }
+
+    /// Runs `then` on a thread `name` once `delay` passed on the clock,
+    /// unless `countdown` is raised first or the controller is gone.
+    fn after(
+        &self,
+        delay: Duration,
+        countdown: Cancel,
+        name: &str,
+        then: impl FnOnce(&Self) + Send + 'static,
+    ) -> std::io::Result<()> {
+        let (clock, this) = (self.clock.clone(), self.this.clone());
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                if clock.sleep(delay, &countdown)
+                    && let Some(controller) = this.upgrade()
+                {
+                    then(&controller);
+                }
+            })
+            .map(drop)
     }
 
     /// The countdown of prompt `number` ran out.
@@ -478,6 +569,7 @@ impl Drop for DetectionController {
         if let Some(prompt) = state.prompt.take() {
             prompt.countdown.cancel();
         }
+        Self::cancel_reprompt(state);
     }
 }
 
