@@ -1418,11 +1418,17 @@ fn a_start_into_a_meeting_folder_that_exists_is_refused_and_writes_nothing() {
 /// every frame of both starts on the same files, the canceller cold again.
 #[test]
 fn a_device_change_keeps_recording_on_the_same_files() {
+    check_device_rebuild(DeviceChangeReason::DefaultInputChanged);
+    check_device_rebuild(DeviceChangeReason::StreamFormatChanged);
+}
+
+fn check_device_rebuild(reason: DeviceChangeReason) {
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(ManualClock::new());
     let backend = Arc::new(SyntheticCaptureBackend::new(
         tones(&call(), 2.0)
             .change_device_after(1.0)
+            .change_reason(reason)
             .stream_after_restart(restarted_stream()),
     ));
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -1439,10 +1445,7 @@ fn a_device_change_keeps_recording_on_the_same_files() {
     let meeting_id = Uuid::new_v4();
     session.start(meeting_id).unwrap();
     // The rebuild may already have replaced the first stream.
-    assert_eq!(
-        recv(&notices),
-        CaptureNotice::DeviceChanged(DeviceChangeReason::DefaultInputChanged)
-    );
+    assert_eq!(recv(&notices), CaptureNotice::DeviceChanged(reason));
     assert_eq!(
         recv(&notices),
         CaptureNotice::DeviceResumed {

@@ -18,14 +18,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use objc2_core_audio::{
-    AudioObjectPropertySelector, kAudioDevicePropertyDeviceIsAlive,
-    kAudioDevicePropertyNominalSampleRate, kAudioHardwarePropertyDefaultInputDevice,
+    AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyDeviceIsAlive,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreamConfiguration,
+    kAudioDevicePropertyStreams, kAudioHardwarePropertyDefaultInputDevice,
     kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice,
     kAudioHardwarePropertyDevices, kAudioHardwarePropertyServiceRestarted,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
-    kAudioObjectPropertyScopeOutput,
+    kAudioObjectPropertyScopeOutput, kAudioStreamPropertyPhysicalFormat,
+    kAudioStreamPropertyVirtualFormat, kAudioTapPropertyFormat,
 };
-use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
+use objc2_core_audio_types::{
+    AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, AudioTimeStampFlags,
+};
 use steno_core::AudioLane;
 
 use super::hal::{
@@ -170,17 +174,19 @@ unsafe extern "C-unwind" fn silent_io_proc(
     0
 }
 
-/// Starts [`silent_io_proc`], output only, on the aggregate's clock master
-/// as the aggregate reports it; on `requested` when that read fails. A
-/// failure to start is logged and the capture goes on without it.
-fn start_silent_output(aggregate: &AggregateDevice, requested: Id) -> Option<IoProc> {
-    let device = aggregate.main_sub_device().unwrap_or_else(|error| {
+/// Use the same clock master for silent output and format notifications.
+fn clock_master(aggregate: &AggregateDevice, requested: Id) -> Id {
+    aggregate.main_sub_device().unwrap_or_else(|error| {
         start_log!(
             warn,
             "the aggregate's clock master did not read ({error}); using {requested}"
         );
         requested
-    });
+    })
+}
+
+/// A failure to start is logged and the capture goes on without it.
+fn start_silent_output(device: Id) -> Option<IoProc> {
     // SAFETY: `silent_io_proc` reads no client data, so a null client
     // stays valid for as long as the IOProc runs.
     match unsafe { IoProc::start_output_only(device, Some(silent_io_proc), std::ptr::null_mut()) } {
@@ -215,6 +221,151 @@ fn chosen_or_default_input(uid: Option<&str>) -> Option<(AudioDeviceInfo, bool)>
     )
 }
 
+type ListenerAddress = (Id, AudioObjectPropertySelector, AudioObjectPropertyScope);
+
+/// The default playback device can differ from the system sound device
+/// clocking the aggregate. Either can change profile without changing UID.
+#[derive(Debug, Clone, PartialEq)]
+struct OutputFormat {
+    device: Id,
+    rate: f64,
+    streams: Option<Vec<OutputStream>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct OutputStream {
+    id: Id,
+    virtual_format: Option<AudioStreamBasicDescription>,
+    physical_format: Option<AudioStreamBasicDescription>,
+}
+
+impl OutputStream {
+    fn changed_from(&self, started: &Self) -> bool {
+        let changed = |(now, then)| now != then;
+        self.id != started.id
+            || self
+                .virtual_format
+                .zip(started.virtual_format)
+                .is_some_and(changed)
+            || self
+                .physical_format
+                .zip(started.physical_format)
+                .is_some_and(changed)
+    }
+}
+
+impl OutputFormat {
+    fn read(device: Id) -> Self {
+        let streams = hal::read_array::<Id>(
+            device,
+            kAudioDevicePropertyStreams,
+            kAudioObjectPropertyScopeOutput,
+        )
+        .ok()
+        .map(|ids| {
+            ids.into_iter()
+                .map(|id| OutputStream {
+                    id,
+                    virtual_format: hal::read_pod(
+                        id,
+                        kAudioStreamPropertyVirtualFormat,
+                        kAudioObjectPropertyScopeGlobal,
+                    )
+                    .ok(),
+                    physical_format: hal::read_pod(
+                        id,
+                        kAudioStreamPropertyPhysicalFormat,
+                        kAudioObjectPropertyScopeGlobal,
+                    )
+                    .ok(),
+                })
+                .collect()
+        });
+        Self {
+            device,
+            rate: hal::nominal_sample_rate(device),
+            streams,
+        }
+    }
+}
+
+/// The format and layout used to build the IOProc, plus the outputs
+/// feeding the tap and clock. Read only on the start and watcher threads.
+#[derive(Debug, Clone, PartialEq)]
+struct TapFormats {
+    tap: Id,
+    format: AudioStreamBasicDescription,
+    aggregate: Id,
+    layout: Vec<usize>,
+    outputs: Vec<OutputFormat>,
+}
+
+impl TapFormats {
+    fn read(tap: Id, aggregate: Id, devices: impl Iterator<Item = Id>) -> Self {
+        Self {
+            tap,
+            format: ProcessTap::format(tap),
+            aggregate,
+            layout: hal::channel_counts(aggregate, kAudioObjectPropertyScopeInput),
+            outputs: devices.map(OutputFormat::read).collect(),
+        }
+    }
+
+    fn listeners(&self) -> Vec<ListenerAddress> {
+        let global = kAudioObjectPropertyScopeGlobal;
+        let mut addresses = vec![
+            (self.tap, kAudioTapPropertyFormat, global),
+            (
+                self.aggregate,
+                kAudioDevicePropertyStreamConfiguration,
+                kAudioObjectPropertyScopeInput,
+            ),
+        ];
+        for output in &self.outputs {
+            addresses.push((output.device, kAudioDevicePropertyNominalSampleRate, global));
+            addresses.push((
+                output.device,
+                kAudioDevicePropertyStreams,
+                kAudioObjectPropertyScopeOutput,
+            ));
+            for stream in output.streams.iter().flatten() {
+                addresses.push((stream.id, kAudioStreamPropertyVirtualFormat, global));
+                addresses.push((stream.id, kAudioStreamPropertyPhysicalFormat, global));
+            }
+        }
+        addresses
+    }
+
+    /// A failed property read is not evidence that the hardware changed.
+    fn difference(&self, started: &Self) -> Option<DeviceChangeReason> {
+        let changed = Some(DeviceChangeReason::StreamFormatChanged);
+        for (now, then) in self.outputs.iter().zip(&started.outputs) {
+            if now.rate > 0.0 && then.rate > 0.0 && now.rate != then.rate {
+                return Some(DeviceChangeReason::SampleRateChanged);
+            }
+            if let (Some(a), Some(b)) = (&now.streams, &then.streams)
+                && (a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.changed_from(y)))
+            {
+                return changed;
+            }
+        }
+        let tap_changed = self.format.mChannelsPerFrame > 0 && self.format != started.format;
+        let layout_changed = !self.layout.is_empty() && self.layout != started.layout;
+        (tap_changed || layout_changed).then_some(DeviceChangeReason::StreamFormatChanged)
+    }
+
+    fn change(&self) -> Option<DeviceChangeReason> {
+        let current = Self::read(
+            self.tap,
+            self.aggregate,
+            self.outputs.iter().map(|o| o.device),
+        );
+        let reason = current.difference(self)?;
+        tracing::info!("system audio formats changed from {self:?} to {current:?}");
+        Some(reason)
+    }
+}
+
 /// The HAL reads behind one [`DeviceSnapshot`], fixed at `start` so every
 /// look after a notification asks about the objects the capture began on.
 #[derive(Debug, Clone)]
@@ -223,6 +374,7 @@ struct DeviceProbe {
     mic_id: Option<Id>,
     input_device_uid: Option<String>,
     aggregate_id: Id,
+    formats: Option<TapFormats>,
 }
 
 impl DeviceProbe {
@@ -459,7 +611,13 @@ impl LiveCaptureBackend {
             }
             Judged::Recheck => "fallback re-check".to_owned(),
         };
-        match Self::judgement(judged, &probe.resolve(), baseline) {
+        // The last selector need not be the format change that started
+        // the burst. Compare all started formats after it settles.
+        let reason = Self::judgement(judged, &probe.resolve(), baseline).or_else(|| match judged {
+            Judged::Notification(_) => probe.formats.as_ref().and_then(TapFormats::change),
+            Judged::Recheck => None,
+        });
+        match reason {
             None if judged == Judged::Recheck => {}
             None => tracing::info!("ignored {what}"),
             Some(reason) => {
@@ -510,6 +668,8 @@ impl CaptureBackend for LiveCaptureBackend {
         // Declared before the tap and the aggregate, so a `start` that fails
         // once it runs drops it after them, in the teardown order.
         let silent_output: Option<IoProc>;
+        let playback = AudioDevices::default_device(kAudioHardwarePropertyDefaultOutputDevice).ok();
+        let default_output_uid = playback.and_then(|id| hal::uid(id).ok());
         let tap = if needs_tap {
             Some(ProcessTap::new("Steno system lane")?)
         } else {
@@ -553,23 +713,21 @@ impl CaptureBackend for LiveCaptureBackend {
             });
         }
 
+        let input_channels = aggregate.input_channel_counts();
+        let tap_format = tap.as_ref().map(|tap| ProcessTap::format(tap.id));
         let layout = StreamLayout::resolve(
             lanes,
-            &aggregate.input_channel_counts(),
+            &input_channels,
             &sub_device_counts,
-            &tap.as_ref()
+            &tap_format
+                .as_ref()
                 .map(ProcessTap::buffer_channel_counts)
                 .unwrap_or_default(),
             mic_sub_device,
         )?;
 
-        // Started once the aggregate is built and before the aggregate's
-        // IOProc.
-        silent_output = if needs_tap {
-            start_silent_output(&aggregate, output.id)
-        } else {
-            None
-        };
+        let clock = tap.as_ref().map(|_| clock_master(&aggregate, output.id));
+        silent_output = clock.and_then(start_silent_output);
 
         let context = Box::new(CallbackContext {
             sink: Arc::clone(&sink),
@@ -591,6 +749,23 @@ impl CaptureBackend for LiveCaptureBackend {
                 context_ptr.cast_mut().cast::<c_void>(),
             )?
         };
+
+        // Opening the microphone can itself switch a headset into call
+        // mode. Baseline the outputs while running, or each restart could
+        // cause the next one. Keep the actual layout the IOProc uses.
+        let formats = tap.as_ref().zip(clock).map(|(tap, clock)| {
+            let devices = std::iter::once(clock).chain(playback.filter(|&id| id != clock));
+            let mut formats = TapFormats::read(tap.id, aggregate.id, devices);
+            formats.layout = input_channels;
+            if let Some(before) = tap_format
+                && (formats.format.mChannelsPerFrame == 0
+                    || ProcessTap::buffer_channel_counts(&before)
+                        != ProcessTap::buffer_channel_counts(&formats.format))
+            {
+                formats.format = before;
+            }
+            formats
+        });
 
         // Device changes are judged by resolving the devices again after
         // the burst settles. Both default and system output are watched:
@@ -617,12 +792,14 @@ impl CaptureBackend for LiveCaptureBackend {
         });
         let listeners: Vec<PropertyListener> = selectors
             .into_iter()
-            .filter_map(|(object, selector)| {
+            .map(|(object, selector)| (object, selector, kAudioObjectPropertyScopeGlobal))
+            .chain(formats.iter().flat_map(TapFormats::listeners))
+            .filter_map(|(object, selector, scope)| {
                 let watcher = Arc::clone(&watcher);
                 PropertyListener::add(
                     object,
                     selector,
-                    kAudioObjectPropertyScopeGlobal,
+                    scope,
                     Box::new(move |selector| watcher.notify(selector)),
                 )
                 // Without the listener that change goes unnoticed until the
@@ -639,6 +816,12 @@ impl CaptureBackend for LiveCaptureBackend {
         // A change before its listener was in place is judged as if it
         // had notified.
         let late = [
+            (default_output_uid != AudioDevices::default_output_uid())
+                .then_some(kAudioHardwarePropertyDefaultOutputDevice),
+            formats
+                .as_ref()
+                .and_then(TapFormats::change)
+                .map(|_| kAudioTapPropertyFormat),
             Self::late_rate_notification(sample_rate, aggregate.nominal_sample_rate()),
             Self::late_output_notification(
                 &output.uid,
@@ -664,7 +847,7 @@ impl CaptureBackend for LiveCaptureBackend {
 
         let baseline = DeviceSnapshot {
             output_uid: Some(output.uid.clone()),
-            default_output_uid: AudioDevices::default_output_uid(),
+            default_output_uid,
             input_uid: mic.as_ref().map(|m| m.uid.clone()),
             output_alive: true,
             input_alive: mic.is_some(),
@@ -675,6 +858,7 @@ impl CaptureBackend for LiveCaptureBackend {
             mic_id: mic.as_ref().map(|m| m.id),
             input_device_uid: input_device_uid.map(str::to_owned),
             aggregate_id: aggregate.id,
+            formats,
         };
         let watcher_thread = {
             let watcher = Arc::clone(&watcher);
@@ -811,6 +995,111 @@ mod tests {
     use super::*;
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    fn tap_formats() -> TapFormats {
+        let format = AudioStreamBasicDescription {
+            mSampleRate: 48_000.0,
+            mFormatID: objc2_core_audio_types::kAudioFormatLinearPCM,
+            mFormatFlags: objc2_core_audio_types::kAudioFormatFlagIsFloat,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 32,
+            mReserved: 0,
+        };
+        let output = |device, id| OutputFormat {
+            device,
+            rate: 48_000.0,
+            streams: Some(vec![OutputStream {
+                id,
+                virtual_format: Some(format),
+                physical_format: Some(format),
+            }]),
+        };
+        TapFormats {
+            tap: 2,
+            format,
+            aggregate: 3,
+            layout: vec![1, 2],
+            outputs: vec![output(4, 5), output(6, 7)],
+        }
+    }
+
+    #[test]
+    fn both_the_clock_and_playback_streams_are_watched() {
+        let addresses = tap_formats().listeners();
+        let global = kAudioObjectPropertyScopeGlobal;
+        assert!(addresses.contains(&(2, kAudioTapPropertyFormat, global)));
+        assert!(addresses.contains(&(
+            3,
+            kAudioDevicePropertyStreamConfiguration,
+            kAudioObjectPropertyScopeInput
+        )));
+        for (device, stream) in [(4, 5), (6, 7)] {
+            assert!(addresses.contains(&(device, kAudioDevicePropertyNominalSampleRate, global)));
+            assert!(addresses.contains(&(
+                device,
+                kAudioDevicePropertyStreams,
+                kAudioObjectPropertyScopeOutput
+            )));
+            assert!(addresses.contains(&(stream, kAudioStreamPropertyVirtualFormat, global)));
+            assert!(addresses.contains(&(stream, kAudioStreamPropertyPhysicalFormat, global)));
+        }
+    }
+
+    #[test]
+    fn unreadable_formats_do_not_request_a_restart() {
+        let started = tap_formats();
+        let mut current = started.clone();
+        current.format.mChannelsPerFrame = 0;
+        current.layout.clear();
+        current.outputs[0].rate = 0.0;
+        current.outputs[0].streams = None;
+        current.outputs[1].streams.as_mut().unwrap()[0].physical_format = None;
+        assert_eq!(current.difference(&started), None);
+    }
+
+    #[test]
+    fn formats_can_change_with_the_same_defaults_and_aggregate_rate() {
+        let started = tap_formats();
+        assert_eq!(started.difference(&started), None);
+        let changed = Some(DeviceChangeReason::StreamFormatChanged);
+        let mut current = started.clone();
+        current.format.mSampleRate = 24_000.0;
+        assert_eq!(current.difference(&started), changed);
+        current = started.clone();
+        current.format.mFormatFlags |= objc2_core_audio_types::kAudioFormatFlagIsNonInterleaved;
+        assert_eq!(current.difference(&started), changed);
+        current = started.clone();
+        current.layout = vec![1, 1, 1];
+        assert_eq!(current.difference(&started), changed);
+        for index in 0..2 {
+            current = started.clone();
+            current.outputs[index].rate = 24_000.0;
+            assert_eq!(
+                current.difference(&started),
+                Some(DeviceChangeReason::SampleRateChanged)
+            );
+            current = started.clone();
+            current.outputs[index].streams.as_mut().unwrap()[0]
+                .physical_format
+                .as_mut()
+                .unwrap()
+                .mChannelsPerFrame = 1;
+            assert_eq!(current.difference(&started), changed);
+            current = started.clone();
+            current.outputs[index].streams.as_mut().unwrap()[0]
+                .virtual_format
+                .as_mut()
+                .unwrap()
+                .mSampleRate = 44_100.0;
+            assert_eq!(current.difference(&started), changed);
+            current = started.clone();
+            current.outputs[index].streams.as_mut().unwrap()[0].id = 8;
+            assert_eq!(current.difference(&started), changed);
+        }
+    }
 
     /// At the stop, the missed frames are read against where the delivered
     /// audio ends, the callback in flight aside.

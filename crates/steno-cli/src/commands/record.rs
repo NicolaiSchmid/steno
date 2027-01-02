@@ -102,6 +102,7 @@ fn reason_words(reason: DeviceChangeReason) -> &'static str {
         DeviceChangeReason::OutputDeviceGone => "the output device is gone",
         DeviceChangeReason::InputDeviceGone => "the microphone is gone",
         DeviceChangeReason::SampleRateChanged => "the devices' sample rate changed",
+        DeviceChangeReason::StreamFormatChanged => "the system audio format changed",
         DeviceChangeReason::DeliveryStalled => "no audio arrives from the devices",
         DeviceChangeReason::AudioServiceRestarted => "the audio service restarted",
         DeviceChangeReason::ChosenInputRecheck => "the chosen microphone is back",
