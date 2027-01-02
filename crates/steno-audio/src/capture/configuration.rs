@@ -246,9 +246,9 @@ pub enum DeviceChangeReason {
     /// did not open, delivered to a probe, so the rebuild returns to it.
     /// Linux only.
     ChosenInputRecheck,
-    /// The system lane has sounded like broadband noise for
-    /// `LaneHealth::WINDOW` (`realtime::lane_health`): one restart per
-    /// recording, over a watched backend, retried until a capture runs.
+    /// Periodic gaps or sustained broadband noise on the system lane.
+    /// One restart per recording on a watched backend, retried until a
+    /// capture runs.
     SystemLaneNoise,
 }
 
@@ -278,7 +278,7 @@ pub enum CaptureNotice {
     /// Audio is back after `StillRestarting`: the resumed stream has
     /// delivered for 10 s, so the warning ends.
     Delivering,
-    /// The system lane still sounds like broadband noise after the
+    /// The system lane still has periodic gaps or noise after the
     /// restart [`DeviceChangeReason::SystemLaneNoise`] began: the recording
     /// goes on, and the call side may hold no voices. Sent once per
     /// recording.

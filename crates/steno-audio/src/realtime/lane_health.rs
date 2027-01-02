@@ -1,14 +1,8 @@
-//! The system lane's health check. A system tap can go on delivering
-//! broadband noise in place of the call (cause unknown, seen once on
-//! macOS): bursts of hiss with quiet gaps, never silent for long, so neither
-//! the stall watch nor the silent-lane check notices. [`LaneHealth`] follows
-//! the lane on the processing thread, without allocating, and calls it
-//! noisy once most of what was not quiet in the last [`LaneHealth::WINDOW`]
-//! had a flat spectrum ([`steno_core::signal`]). A call's far end, decoded
-//! by the call app, keeps its power in the voice's formants and within the
-//! codec's band; the broken tap's noise fills the whole band. Silence never
-//! counts. [`NoiseResponse`] is what the session does about it: restart the
-//! capture once, then warn.
+//! A system tap can keep delivering audio with periodic gaps or bursts of
+//! broadband noise. Neither trips the stall or silent-lane checks. On the
+//! processing thread, [`LaneHealth`] looks for repeated exact zeros at the
+//! same positions and for a flat spectrum over a longer window. Both feed
+//! the same [`NoiseResponse`] for the recording.
 
 use std::time::Duration;
 
@@ -25,10 +19,87 @@ const BLOCKS: usize = 20;
 /// Analyses in the window.
 const WINDOW_ANALYSES: u32 = BLOCK as u32 * BLOCKS as u32;
 
+/// A partially filled tap can leave exactly the same positions empty
+/// every 512 samples. Keep phase across processing and analysis boundaries
+/// so the starting offset of the tap buffer does not matter.
+const PERIOD: usize = 512;
+type Positions = [u64; PERIOD / 64];
+
+#[derive(Debug, Clone)]
+struct PeriodicGaps {
+    phase: usize,
+    occupied: Positions,
+    previous: Positions,
+    energy: f32,
+    matching: u8,
+    loud_history: u64,
+    detected: bool,
+}
+
+impl PeriodicGaps {
+    const fn new() -> Self {
+        Self {
+            phase: 0,
+            occupied: [0; PERIOD / 64],
+            previous: [0; PERIOD / 64],
+            energy: 0.0,
+            matching: 0,
+            loud_history: 0,
+            detected: false,
+        }
+    }
+
+    fn add(&mut self, samples: &[f32]) {
+        // A processing backlog can drain an entire burst between watch
+        // ticks. Keep the verdict until the restart builds a fresh check.
+        if self.detected {
+            return;
+        }
+        for &sample in samples {
+            if sample != 0.0 {
+                self.occupied[self.phase / 64] |= 1 << (self.phase % 64);
+                self.energy += sample * sample;
+            }
+            self.phase += 1;
+            if self.phase == PERIOD {
+                self.finish_period();
+                if self.detected {
+                    return;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn finish_period(&mut self) {
+        self.phase = 0;
+        let positions = std::mem::take(&mut self.occupied);
+        let energy = std::mem::take(&mut self.energy);
+        if positions != self.previous {
+            self.previous = positions;
+            self.matching = 0;
+            self.loud_history = 0;
+        }
+        let loud = energy >= PERIOD as f32 * LaneHealth::FLOOR_RMS * LaneHealth::FLOOR_RMS;
+        self.matching = self.matching.saturating_add(1);
+        self.loud_history = (self.loud_history << 1) | u64::from(loud);
+        // 64 identical periods (683 ms), at least eight loud (85 ms).
+        // A burst can fade while the same gaps persist.
+        if self.matching < 64 || self.loud_history.count_ones() < 8 {
+            return;
+        }
+        // Signal in one eighth to three eighths of the period. Exclude
+        // isolated impulses as well as ordinary zero crossings.
+        let count: u32 = positions.iter().map(|word| word.count_ones()).sum();
+        self.detected = (64..=192).contains(&count);
+    }
+}
+
 /// Follows one capture's system lane at [`SAMPLE_RATE`].
 #[derive(Debug, Clone)]
 pub struct LaneHealth {
     frame: Analysis,
+    gaps: PeriodicGaps,
     samples: usize,
     /// The current block's analyses, how many were loud, and how many of
     /// those were flat.
@@ -40,7 +111,7 @@ pub struct LaneHealth {
     flat_blocks: [u16; BLOCKS],
     next: usize,
     filled: usize,
-    noisy: bool,
+    broadband_noise: bool,
 }
 
 impl Default for LaneHealth {
@@ -50,7 +121,7 @@ impl Default for LaneHealth {
 }
 
 impl LaneHealth {
-    /// How much of the lane is judged at once: tens of seconds, so a pause
+    /// Window for broadband noise. Tens of seconds, so a pause
     /// in the call or a burst of noise does not decide it.
     pub const WINDOW: Duration = Duration::from_millis(BLOCKS as u64 * BLOCK as u64 * 30);
     /// An analysis under this RMS (-55 dBFS) is quiet and never counts: a far
@@ -72,6 +143,7 @@ impl LaneHealth {
     pub const fn new() -> Self {
         Self {
             frame: Analysis::new(),
+            gaps: PeriodicGaps::new(),
             samples: 0,
             analyses: 0,
             loud: 0,
@@ -80,26 +152,26 @@ impl LaneHealth {
             flat_blocks: [0; BLOCKS],
             next: 0,
             filled: 0,
-            noisy: false,
+            broadband_noise: false,
         }
     }
 
-    /// Follows one more frame of the lane; returns whether most of the
-    /// loud part of the last [`Self::WINDOW`] was flat. No allocation, no
-    /// lock.
+    /// Reports periodic gaps or sustained broadband noise in the system
+    /// lane. Confirmed gaps stay set until restart. No allocation or lock.
     #[inline]
     pub fn push(&mut self, frame: &[f32]) -> bool {
         let mut rest = frame;
         while !rest.is_empty() {
             let take = rest.len().min(ANALYSIS - self.samples);
             self.frame.add(&rest[..take]);
+            self.gaps.add(&rest[..take]);
             self.samples += take;
             rest = &rest[take..];
             if self.samples == ANALYSIS {
                 self.analysed();
             }
         }
-        self.noisy
+        self.gaps.detected || self.broadband_noise
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -125,7 +197,7 @@ impl LaneHealth {
         self.flat = 0;
         let loud: u32 = self.loud_blocks.iter().map(|&b| u32::from(b)).sum();
         let flat: u32 = self.flat_blocks.iter().map(|&b| u32::from(b)).sum();
-        self.noisy = self.filled == BLOCKS
+        self.broadband_noise = self.filled == BLOCKS
             && loud as f32 >= Self::LOUD_SHARE * WINDOW_ANALYSES as f32
             && flat as f32 >= Self::NOISE_SHARE * loud as f32;
     }
@@ -140,9 +212,8 @@ pub enum NoiseAction {
     Warn,
 }
 
-/// The session's answer to a noisy system lane over one recording: the
-/// first time a restart, which builds a fresh [`LaneHealth`] that needs a
-/// whole window again; the next time a warning; then nothing.
+/// The session restarts with a fresh [`LaneHealth`] and warns once if
+/// either check trips again during the recording.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NoiseResponse {
     restarted: bool,
@@ -214,6 +285,62 @@ mod tests {
     /// dBFS as an RMS.
     fn rms(db: f32) -> f32 {
         10f32.powf(db / 20.0)
+    }
+
+    /// Signal in part of each period, fading below the floor after a burst.
+    fn gapped(offset: usize, loud_samples: usize) -> Vec<f32> {
+        (0..2 * RATE)
+            .map(|i| {
+                if (i + offset) % PERIOD >= 142 {
+                    0.0
+                } else if i < loud_samples {
+                    0.05
+                } else {
+                    0.0001
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeating_gaps_trip_on_a_short_burst_even_across_frame_boundaries() {
+        for offset in [0, 37, 197, 490] {
+            let lane = gapped(offset, 5 * ANALYSIS);
+            let mut health = LaneHealth::new();
+            let mut frames = lane.as_chunks::<FRAME_SIZE>().0.iter();
+            assert_eq!(frames.position(|frame| health.push(frame)), Some(68));
+            // An entire burst and the return to healthy audio can drain
+            // between watch ticks. Only a fresh capture clears the fault.
+            let voice = signals::vowel(RATE, SAMPLE_RATE as f32, 0.05);
+            assert!(feed(&mut health, &voice));
+            assert!(!noisy_after(&voice));
+        }
+    }
+
+    #[test]
+    fn quiet_gaps_and_brief_or_moving_patterns_do_not_trip() {
+        let mut moving = gapped(0, 2 * RATE);
+        for period in moving.as_chunks_mut::<PERIOD>().0.iter_mut().step_by(2) {
+            period.rotate_right(40);
+        }
+        for lane in [gapped(0, 0), gapped(0, 2 * ANALYSIS), moving] {
+            let mut health = LaneHealth::new();
+            assert!(!lane.chunks(137).any(|chunk| health.push(chunk)));
+        }
+    }
+
+    #[test]
+    fn a_staccato_chord_with_long_silent_gaps_does_not_trip() {
+        let chord = bursts(22.0, 0.1, 0.3, |n, _| {
+            (0..n)
+                .map(|i| {
+                    let t = std::f32::consts::TAU * i as f32 / RATE as f32;
+                    0.1 * ((220.0 * t).sin() + (277.0 * t).sin() + (330.0 * t).sin())
+                })
+                .collect()
+        });
+        let mut health = LaneHealth::new();
+        assert!(!chord.chunks(FRAME_SIZE).any(|frame| health.push(frame)));
     }
 
     #[test]

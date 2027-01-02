@@ -370,8 +370,8 @@ impl ProcessingThread {
         self.shared.system_peak()
     }
 
-    /// Whether the system lane has sounded like broadband noise for the
-    /// last [`LaneHealth::WINDOW`]; `false` without a system lane.
+    /// Whether the system lane has shown periodic gaps since startup or
+    /// currently has sustained noise. Always false without a system lane.
     #[must_use]
     pub fn system_lane_noisy(&self) -> bool {
         self.shared.system_noisy.load(Ordering::Relaxed)
