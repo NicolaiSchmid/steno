@@ -194,6 +194,30 @@ fn read(sink: &LaneFrameSink, lane: usize, count: usize) -> Vec<f32> {
     out
 }
 
+/// Holes inside a full-size tap packet survive the fold. The frame
+/// count and the mic keep advancing, so this cannot trip a stall check.
+#[test]
+fn a_partly_silent_tap_buffer_is_delivered_as_is() {
+    let lanes = [AudioLane::Mic, AudioLane::System];
+    let layout = StreamLayout::resolve(&lanes, &[1, 2], &[vec![1]], &[2], Some(0)).unwrap();
+    let sink = LaneFrameSink::new(&lanes);
+    let mut system = vec![0.0; 512];
+    system[197..339].fill(0.25);
+    let buffers = [
+        Buffer {
+            channels: 1,
+            samples: Some(vec![0.5; 512]),
+        },
+        Buffer {
+            channels: 2,
+            samples: Some(system.iter().flat_map(|&s| [s, s]).collect()),
+        },
+    ];
+    run_deliver(&buffers, 512, &layout, &sink);
+    assert_eq!(read(&sink, 0, 512), vec![0.5; 512]);
+    assert_eq!(read(&sink, 1, 512), system);
+}
+
 /// The tap first and non-interleaved, the microphone a stereo device: the
 /// mic lane is channel 0 of buffer 2 read with stride 2.
 #[test]

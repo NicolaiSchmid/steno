@@ -229,10 +229,12 @@ pub enum DeviceChangeReason {
     DefaultInputChanged,
     OutputDeviceGone,
     InputDeviceGone,
-    /// The aggregate no longer runs at the rate the capture started at (a
+    /// The aggregate or an output changed its nominal rate (a
     /// Bluetooth headset switching profile). macOS only: PipeWire and
     /// WASAPI resample.
     SampleRateChanged,
+    /// The Mac process tap, output streams or aggregate input layout changed.
+    StreamFormatChanged,
     /// No frame reached the sink for longer than
     /// `CaptureSession::STALL_TIMEOUT`, over a watched backend
     /// (`CaptureBackend::delivers_continuously`); the rebuild's restarts go

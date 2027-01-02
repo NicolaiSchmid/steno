@@ -345,7 +345,6 @@ pub struct ProcessTap {
     pub id: Id,
     /// The tap's UID as `kAudioSubTapUIDKey` wants it.
     pub uid: String,
-    pub format: AudioStreamBasicDescription,
 }
 
 impl std::fmt::Debug for ProcessTap {
@@ -388,24 +387,22 @@ impl ProcessTap {
         }
         // SAFETY: the description's UUID is set by the initialiser.
         let uid = unsafe { description.UUID().UUIDString() }.to_string();
-        let format: AudioStreamBasicDescription =
-            read_pod(id, kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal)
-                // SAFETY: an all-zero ASBD is the "unknown format" value.
-                .unwrap_or(unsafe { std::mem::zeroed() });
-        Ok(Self { id, uid, format })
+        Ok(Self { id, uid })
     }
 
-    #[must_use]
-    pub fn channel_count(&self) -> usize {
-        self.format.mChannelsPerFrame as usize
+    /// Read after the aggregate has settled and again on format changes.
+    pub fn format(id: Id) -> AudioStreamBasicDescription {
+        read_pod(id, kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal)
+            // SAFETY: an all-zero ASBD is the "unknown format" value.
+            .unwrap_or(unsafe { std::mem::zeroed() })
     }
 
     /// The tap's buffers as the aggregate exposes them: one interleaved
     /// buffer, or one buffer per channel when the format is non-interleaved.
     #[must_use]
-    pub fn buffer_channel_counts(&self) -> Vec<usize> {
-        let channels = self.channel_count().max(1);
-        if self.format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
+    pub fn buffer_channel_counts(format: &AudioStreamBasicDescription) -> Vec<usize> {
+        let channels = (format.mChannelsPerFrame as usize).max(1);
+        if format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
             vec![1; channels]
         } else {
             vec![channels]
